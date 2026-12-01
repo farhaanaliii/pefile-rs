@@ -3,6 +3,7 @@ mod constants;
 mod directories;
 mod errors;
 mod pe;
+mod relocations;
 mod sections;
 mod structure;
 
@@ -31,6 +32,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     sections::register_sections(module)?;
 
     directories::register_directories(module)?;
+
+    relocations::register_relocations(module)?;
 
     Ok(())
 }

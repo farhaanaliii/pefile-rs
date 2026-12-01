@@ -16,6 +16,7 @@ use crate::directories::{
 use crate::errors::{
     failed_to_process_directory_warning_for_error, is_pe_format_error, pe_format_error,
 };
+use crate::relocations::{BaseRelocationData, RelocationData};
 use crate::structure::{
     build_state, pack_state, state_get_u64, unpack_state, PeState, SectionStructure,
     Structure, StructureState,
@@ -1363,11 +1364,24 @@ impl PE {
     ) -> PyResult<Option<Py<PyAny>>> {
         let _ = (py, rva, size, forwarded_only, dllnames_only);
         match entry_name {
+            "IMAGE_DIRECTORY_ENTRY_BASERELOC" => {
+                let relocations = self.parse_image_base_relocation_list_impl(
+                    py,
+                    rva as u64,
+                    size as u64,
+                    None,
+                )?;
+                Ok(Some(
+                    relocations
+                        .into_pyobject(py)?
+                        .into_any()
+                        .unbind(),
+                ))
+            }
             "IMAGE_DIRECTORY_ENTRY_EXPORT"
             | "IMAGE_DIRECTORY_ENTRY_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_RESOURCE"
             | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
-            | "IMAGE_DIRECTORY_ENTRY_BASERELOC"
             | "IMAGE_DIRECTORY_ENTRY_DEBUG"
             | "IMAGE_DIRECTORY_ENTRY_TLS"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
@@ -2177,7 +2191,7 @@ impl PE {
                                 self.set_bytes_at_rva_impl(
                                     py,
                                     entry_rva,
-                                    &(value & 0xFFFFFFFF).to_le_bytes(),
+                                    &(value & 0xFFFFFFFF).to_le_bytes()[..4],
                                 )?;
                             }
                             4 => {
@@ -3056,6 +3070,46 @@ impl PE {
         import_dllnames_only: bool,
     ) -> PyResult<()> {
         self.parse_data_directories_impl(py, directories, forwarded_exports_only, import_dllnames_only)
+    }
+
+    fn parse_relocations_directory(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+        size: u64,
+    ) -> PyResult<Vec<Py<BaseRelocationData>>> {
+        self.parse_image_base_relocation_list_impl(py, rva, size, None)
+    }
+
+    fn parse_image_base_relocation_list(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+        size: u64,
+        fmt: Option<(String, Vec<String>)>,
+    ) -> PyResult<Vec<Py<BaseRelocationData>>> {
+        self.parse_image_base_relocation_list_impl(py, rva, size, fmt)
+    }
+
+    fn parse_relocations(
+        &self,
+        py: Python<'_>,
+        data_rva: u64,
+        rva: u64,
+        size: u64,
+    ) -> PyResult<Vec<Py<RelocationData>>> {
+        self.parse_relocations_impl(py, data_rva, rva, size)
+    }
+
+    fn parse_relocations_with_format(
+        &self,
+        py: Python<'_>,
+        data_rva: u64,
+        rva: u64,
+        size: u64,
+        format: (String, Vec<String>),
+    ) -> PyResult<Vec<Py<RelocationData>>> {
+        self.parse_relocations_with_format_impl(py, data_rva, rva, size, format)
     }
 
     fn parse_rich_header(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
