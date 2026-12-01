@@ -2619,6 +2619,27 @@ impl PE {
     }
 }
 
+impl PE {
+    pub(crate) fn from_data(py: Python<'_>, data: Vec<u8>, max_offset: u64) -> PyResult<Self> {
+        let data_obj = PyBytes::new(py, &data).into_any();
+        Self::new(py, None, Some(data_obj), Some(false), 8192, 120, max_offset, 15)
+    }
+
+    pub(crate) fn sections_vec(&self, py: Python<'_>) -> Vec<Py<SectionStructure>> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .sections
+            .iter()
+            .map(|section| section.clone_ref(py))
+            .collect()
+    }
+
+    pub(crate) fn warnings_vec(&self) -> Vec<String> {
+        let inner = self.inner.lock().unwrap();
+        inner.state.warnings_clone()
+    }
+}
+
 pub fn decode_utf16le_lossy(data: &[u8]) -> String {
     let units: Vec<u16> = data
         .chunks_exact(2)

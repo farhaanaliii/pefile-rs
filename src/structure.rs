@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use digest::Digest as _;
-use pyo3::exceptions::{PyAttributeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyKeyError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList};
 
@@ -804,7 +804,7 @@ impl Structure {
         let offset = *state
             .field_offsets
             .get(field_name)
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))?;
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
 
@@ -814,7 +814,7 @@ impl Structure {
             .field_offsets
             .get(field_name)
             .copied()
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
     fn get_file_offset(&self) -> Option<u64> {
@@ -940,7 +940,7 @@ impl StructureWithBitfields {
         let offset = *state
             .field_offsets
             .get(field_name)
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))?;
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
 
@@ -950,7 +950,7 @@ impl StructureWithBitfields {
             .field_offsets
             .get(field_name)
             .copied()
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
     fn get_file_offset(&self) -> Option<u64> {
@@ -1258,7 +1258,7 @@ impl SectionStructure {
         let offset = *state
             .field_offsets
             .get(field_name)
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))?;
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
 
@@ -1268,7 +1268,7 @@ impl SectionStructure {
             .field_offsets
             .get(field_name)
             .copied()
-            .ok_or_else(|| PyAttributeError::new_err(field_name.to_string()))
+            .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
     fn get_file_offset(&self) -> Option<u64> {
@@ -1312,7 +1312,7 @@ impl SectionStructure {
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>()
             .join(" ");
-        Ok(format!("<SectionStructure: {joined}>"))
+        Ok(format!("<Structure: {joined}>"))
     }
 
     #[pyo3(signature = (indentation=0))]

@@ -2,6 +2,7 @@ mod certificates;
 mod constants;
 mod errors;
 mod pe;
+mod sections;
 mod structure;
 
 use pe::{RichHeader, PE};
@@ -25,6 +26,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     constants::register_constants(module)?;
 
     certificates::register_certificates(module)?;
+
+    sections::register_sections(module)?;
 
     Ok(())
 }
