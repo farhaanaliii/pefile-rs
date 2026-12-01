@@ -2185,20 +2185,24 @@ impl PE {
                 Some(list) => list.bind(py).len()?,
                 None => 0,
             };
-            let dir5_size = match state.values.get("DATA_DIRECTORY") {
-                Some(list) => {
-                    let item = list.bind(py).get_item(5)?;
-                    if item.is_none() {
-                        0
-                    } else {
-                        let entry = item.extract::<Py<Structure>>()?;
-                        let entry_state_bound_55 = entry.bind(py);
-                        let entry_state_ref_56 = entry_state_bound_55.borrow();
-                        let entry_state = entry_state_ref_56.state.lock().unwrap();
-                        state_get_u64(py, &entry_state, "Size")?
+            let dir5_size = if data_directory_len >= 6 {
+                match state.values.get("DATA_DIRECTORY") {
+                    Some(list) => {
+                        let item = list.bind(py).get_item(5)?;
+                        if item.is_none() {
+                            0
+                        } else {
+                            let entry = item.extract::<Py<Structure>>()?;
+                            let entry_state_bound_55 = entry.bind(py);
+                            let entry_state_ref_56 = entry_state_bound_55.borrow();
+                            let entry_state = entry_state_ref_56.state.lock().unwrap();
+                            state_get_u64(py, &entry_state, "Size")?
+                        }
                     }
+                    None => 0,
                 }
-                None => 0,
+            } else {
+                0
             };
             (image_base, data_directory_len, dir5_size, inner.pe_type)
         };
