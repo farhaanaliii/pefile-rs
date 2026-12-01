@@ -2519,6 +2519,7 @@ impl PE {
             }
             splice_bytes(&mut file_data, offset, &struct_data);
         }
+        crate::resources::apply_version_info_edits(self, py, &mut file_data)?;
         if let Some(filename) = filename {
             std::fs::write(&filename, &file_data)?;
             return Ok(Vec::new());

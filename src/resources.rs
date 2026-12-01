@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use pyo3::exceptions::PyAttributeError;
+use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyList};
 
@@ -1881,6 +1881,66 @@ pub fn dump_version_info(pe: &PE, py: Python<'_>, dump: &mut Dump) -> PyResult<(
         }
     }
     Ok(())
+}
+
+pub fn apply_version_info_edits(pe: &PE, py: Python<'_>, file_data: &mut Vec<u8>) -> PyResult<()> {
+    let Some(_) = extra_get(pe, py, "VS_VERSIONINFO") else {
+        return Ok(());
+    };
+    let Some(file_info) = extra_get(pe, py, "FileInfo") else {
+        return Ok(());
+    };
+    for group_obj in file_info.bind(py).try_iter()? {
+        let group = group_obj?;
+        for entry_obj in group.try_iter()? {
+            let entry = entry_obj?;
+            if !has_attr(&entry, "StringTable") {
+                continue;
+            }
+            for st_obj in entry.getattr("StringTable")?.try_iter()? {
+                let st = st_obj?;
+                let entries_dict: Bound<'_, PyDict> = st.getattr("entries")?.extract()?;
+                let offsets_dict: Bound<'_, PyDict> =
+                    st.getattr("entries_offsets")?.extract()?;
+                let lengths_dict: Bound<'_, PyDict> =
+                    st.getattr("entries_lengths")?.extract()?;
+                for (key, value) in entries_dict.iter() {
+                    let key_bytes: Vec<u8> = key.extract()?;
+                    let value_bytes: Vec<u8> = value.extract()?;
+                    let offsets: (u64, u64) = match offsets_dict.get_item(key_bytes.clone())? {
+                        Some(item) => item.extract()?,
+                        None => return Err(PyKeyError::new_err(key_bytes.clone())),
+                    };
+                    let lengths: (u64, u64) = match lengths_dict.get_item(key_bytes.clone())? {
+                        Some(item) => item.extract()?,
+                        None => return Err(PyKeyError::new_err(key_bytes)),
+                    };
+                    let encoded_data: Vec<u8> = PyBytes::new(py, &value_bytes)
+                        .call_method1("decode", ("utf-8",))?
+                        .call_method1("encode", ("utf-16le",))?
+                        .extract()?;
+                    let limit = if (value_bytes.len() as u64) > lengths.1 {
+                        lengths.1.saturating_mul(2) as usize
+                    } else {
+                        encoded_data.len()
+                    };
+                    let chunk = &encoded_data[..limit.min(encoded_data.len())];
+                    write_bytes_at(file_data, offsets.1 as usize, limit, chunk);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_bytes_at(file_data: &mut Vec<u8>, offset: usize, target_len: usize, replacement: &[u8]) {
+    if offset >= file_data.len() {
+        file_data.resize(offset, 0);
+        file_data.extend_from_slice(replacement);
+        return;
+    }
+    let end = (offset + target_len).min(file_data.len());
+    file_data.splice(offset..end, replacement.iter().copied());
 }
 
 pub fn dump_resource_directory_dict(
