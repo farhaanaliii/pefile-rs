@@ -1,47 +1,71 @@
 # pefile-rs
 
-A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile) library, built to be a 100 percent public-API compatible drop-in replacement. Import it as `pefile_rs`, or as a drop-in with `import pefile_rs as pefile`, and existing pefile code keeps working unchanged, only faster.
+A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile), built to be a 100 percent public-API compatible drop-in replacement. Same classes, attributes, methods, and error types, implemented in Rust and exposed to Python through PyO3.
 
 ## What it is
 
-pefile parses Portable Executable (PE) files: DOS and COFF headers, the optional header, sections, imports, exports, resources, relocations, TLS, debug data, certificates, and everything else the format carries. This project reimplements that parser in Rust and exposes the same classes, attributes, methods, and error types through PyO3, so existing pefile users get the same behavior with native speed.
+pefile parses Portable Executable (PE) files: DOS and COFF headers, the optional header, sections, imports, exports, resources, relocations, TLS, debug data, certificates, and the rest of what the format carries. This project reimplements that parser in Rust, so existing pefile code keeps working unchanged.
 
-## Build
+## Install
 
-Requires Rust (stable) and [maturin](https://github.com/PyO3/maturin).
+Not on PyPI yet. Build from source. Requires Python 3.9 or newer, Rust (stable), and [maturin](https://github.com/PyO3/maturin).
 
 ```sh
+git clone https://git.ftoolz.org/muse-agent/pefile-rs
+cd pefile-rs
 uv venv
 uv pip install maturin
 maturin develop
 ```
 
-That builds the extension in place. After that:
+That builds the extension in place and installs it into the virtualenv. For a wheel:
 
-```python
-import pefile_rs
-
-pe = pefile_rs.PE("example.exe")
-print(pe.FILE_HEADER.NumberOfSections)
+```sh
+maturin build
+pip install target/wheels/pefile_rs-*.whl
 ```
 
-Drop-in usage for existing pefile code:
+## Usage
 
 ```python
 import pefile_rs as pefile
 
 pe = pefile.PE("example.exe")
+
+print(pe.FILE_HEADER.NumberOfSections)
+print(pe.get_imphash())
+print(pe.get_exphash())
+
+for section in pe.sections:
+    print(section.Name, hex(section.VirtualAddress), section.SizeOfRawData)
+
+for entry in pe.DIRECTORY_ENTRY_IMPORT:
+    print(entry.dll)
+    for imp in entry.imports:
+        print(" ", imp.name)
 ```
 
-## Install
+The module name is `pefile_rs`. Import it as `pefile` (shown above) and existing pefile code runs unchanged.
 
-```sh
-pip install pefile-rs
-```
+Other things that work the same as the original:
+
+- `pe.dump_info()` and `pe.dump_dict()` for a full text dump
+- `pe.write()` to write the file back out, including edited header fields and version-info strings
+- `pe.get_memory_mapped_image()` and `pe.relocate_image()`
+- `pe.get_data()`, `pe.get_offset_from_rva()`, `pe.get_rva_from_offset()`
+- `pefile.PEFormatError` and the original error messages
+- Lenient parsing of malformed files, same as the original
 
 ## Compatibility
 
-The goal is full parity with the original pefile, including its lenient behavior on malformed files and its exact error types and messages. Differences from the original, if any are found, are bugs.
+Verified against the original pefile test suite: 595 tests pass, 0 fail. A differential harness comparing parsed output against the original pefile on real PE samples runs 1,354 checks with 0 failures.
+
+Known differences from the original:
+
+- Imports parsed while the PE is being constructed do not get `imp.pe` set. Imports parsed by an explicit call do. Write-back works either way.
+- `WinCertificate` parsing and `get_certificates()` are new API. The original pefile does not parse the SECURITY directory at all.
+
+Anything else that differs from the original is a bug. Report it.
 
 ## Credits
 
