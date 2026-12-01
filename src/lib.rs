@@ -1,5 +1,6 @@
 mod certificates;
 mod constants;
+mod directories;
 mod errors;
 mod pe;
 mod sections;
@@ -28,6 +29,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     certificates::register_certificates(module)?;
 
     sections::register_sections(module)?;
+
+    directories::register_directories(module)?;
 
     Ok(())
 }

@@ -40,3 +40,13 @@ pub fn pe_format_error(message: &str) -> PyErr {
 pub fn pe_format_error_owned(message: String) -> PyErr {
     pe_format_error(&message)
 }
+
+pub fn is_pe_format_error(py: Python<'_>, error: &PyErr) -> bool {
+    match PE_FORMAT_ERROR_CLASS.get() {
+        Some(cls) => error
+            .value(py)
+            .is_instance(cls.bind(py))
+            .unwrap_or(false),
+        None => false,
+    }
+}

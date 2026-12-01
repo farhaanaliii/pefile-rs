@@ -10,7 +10,10 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyList};
 use crate::constants::{
     DLL_CHARACTERISTICS_PAIRS, IMAGE_CHARACTERISTICS_PAIRS, SECTION_CHARACTERISTICS_PAIRS,
 };
-use crate::errors::pe_format_error;
+use crate::directories::{
+    directory_attribute_name, pe_format_error_message, visit_data_directories, DirSelector,
+};
+use crate::errors::{is_pe_format_error, pe_format_error};
 use crate::structure::{
     build_state, pack_state, state_get_u64, unpack_state, PeState, SectionStructure,
     Structure, StructureState,
@@ -1250,12 +1253,124 @@ impl PE {
         &self,
         py: Python<'_>,
         directories: Option<Vec<u64>>,
-        _forwarded_exports_only: bool,
-        _import_dllnames_only: bool,
+        forwarded_exports_only: bool,
+        import_dllnames_only: bool,
     ) -> PyResult<()> {
-        let _ = py;
-        let _ = directories;
+        let snapshots = self.data_directory_snapshots(py)?;
+        let selectors = directories.map(|dirs| {
+            dirs.into_iter()
+                .filter_map(|value| {
+                    u32::try_from(value).ok().map(DirSelector::Int)
+                })
+                .collect::<Vec<_>>()
+        });
+        let visits = visit_data_directories(
+            &snapshots,
+            selectors.as_deref(),
+            forwarded_exports_only,
+            import_dllnames_only,
+        );
+        for visit in visits {
+            if let Some(call) = &visit.parse {
+                let value = if call.forwarded_only || call.dllnames_only {
+                    self.parse_directory_entry(
+                        py,
+                        visit.entry_name,
+                        call.rva,
+                        call.size,
+                        call.forwarded_only,
+                        call.dllnames_only,
+                    )?
+                } else {
+                    match self.parse_directory_entry(
+                        py,
+                        visit.entry_name,
+                        call.rva,
+                        call.size,
+                        false,
+                        false,
+                    ) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            if is_pe_format_error(py, &error) {
+                                let inner = self.inner.lock().unwrap();
+                                inner.state.add_warning(format!(
+                                    "Failed to process directory \"{}\": {}",
+                                    visit.entry_name,
+                                    pe_format_error_message(py, &error)
+                                ));
+                                None
+                            } else {
+                                return Err(error);
+                            }
+                        }
+                    }
+                };
+                if let Some(value) = value {
+                    if value.bind(py).is_truthy()? {
+                        let mut inner = self.inner.lock().unwrap();
+                        inner.extra.insert(
+                            directory_attribute_name(visit.entry_name).to_string(),
+                            value,
+                        );
+                    }
+                }
+            }
+        }
         Ok(())
+    }
+
+    fn data_directory_snapshots(&self, py: Python<'_>) -> PyResult<Vec<(u32, u32)>> {
+        let optional_header = {
+            let inner = self.inner.lock().unwrap();
+            inner.optional_header.clone()
+        };
+        let Some(optional_header) = optional_header else {
+            return Ok(Vec::new());
+        };
+        let bound = optional_header.bind(py);
+        let state_ref = bound.borrow();
+        let state = state_ref.state.lock().unwrap();
+        let Some(list) = state.values.get("DATA_DIRECTORY") else {
+            return Ok(Vec::new());
+        };
+        let mut snapshots = Vec::new();
+        for item in list.bind(py).try_iter()? {
+            let entry = item?.extract::<Py<Structure>>()?;
+            let entry_bound = entry.bind(py);
+            let entry_ref = entry_bound.borrow();
+            let entry_state = entry_ref.state.lock().unwrap();
+            snapshots.push((
+                state_get_u64(py, &entry_state, "VirtualAddress")? as u32,
+                state_get_u64(py, &entry_state, "Size")? as u32,
+            ));
+        }
+        Ok(snapshots)
+    }
+
+    fn parse_directory_entry(
+        &self,
+        py: Python<'_>,
+        entry_name: &str,
+        rva: u32,
+        size: u32,
+        forwarded_only: bool,
+        dllnames_only: bool,
+    ) -> PyResult<Option<Py<PyAny>>> {
+        let _ = (py, rva, size, forwarded_only, dllnames_only);
+        match entry_name {
+            "IMAGE_DIRECTORY_ENTRY_EXPORT"
+            | "IMAGE_DIRECTORY_ENTRY_IMPORT"
+            | "IMAGE_DIRECTORY_ENTRY_RESOURCE"
+            | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
+            | "IMAGE_DIRECTORY_ENTRY_BASERELOC"
+            | "IMAGE_DIRECTORY_ENTRY_DEBUG"
+            | "IMAGE_DIRECTORY_ENTRY_TLS"
+            | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
+            | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT"
+            | "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT" => Ok(None),
+            _ => Ok(None),
+        }
     }
 
     pub fn parse_rich_header_impl(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
