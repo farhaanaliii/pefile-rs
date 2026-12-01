@@ -1769,7 +1769,6 @@ pub fn dump_resource_directory_info(pe: &PE, py: Python<'_>, dump: &mut Dump) ->
                     }
                 }
             }
-            dump.add_newline();
         }
         dump.add_newline();
     }
