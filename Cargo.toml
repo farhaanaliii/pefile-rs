@@ -1,0 +1,14 @@
+[package]
+name = "pefile-rs"
+version = "2024.8.26"
+edition = "2021"
+description = "Rust (PyO3) reimplementation of Python pefile, 100 percent public-API compatible drop-in replacement"
+license = "GPL-3.0"
+authors = ["Farhan Ali <i.farhanali.dev@gmail.com>"]
+
+[lib]
+name = "pefile"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.26", features = ["extension-module", "abi3-py39"] }
