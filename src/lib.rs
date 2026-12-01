@@ -6,6 +6,7 @@ mod pe;
 mod relocations;
 mod sections;
 mod structure;
+mod tls;
 
 use pe::{RichHeader, PE};
 use pyo3::prelude::*;
@@ -34,6 +35,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     directories::register_directories(module)?;
 
     relocations::register_relocations(module)?;
+
+    tls::register_tls(module)?;
 
     Ok(())
 }

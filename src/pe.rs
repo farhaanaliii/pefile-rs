@@ -1378,12 +1378,15 @@ impl PE {
                         .unbind(),
                 ))
             }
+            "IMAGE_DIRECTORY_ENTRY_TLS" => {
+                let tls = self.parse_directory_tls_impl(py, rva as u64, size as u64)?;
+                Ok(tls.map(|tls| tls.into_any()))
+            }
             "IMAGE_DIRECTORY_ENTRY_EXPORT"
             | "IMAGE_DIRECTORY_ENTRY_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_RESOURCE"
             | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
             | "IMAGE_DIRECTORY_ENTRY_DEBUG"
-            | "IMAGE_DIRECTORY_ENTRY_TLS"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
             | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT" => Ok(None),
@@ -2593,6 +2596,18 @@ impl PE {
                 dump.add_newline();
             }
         }
+        let tls = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_TLS").cloned()
+        };
+        if let Some(tls) = tls {
+            let tls_struct = tls.bind(py).getattr("struct")?;
+            if !tls_struct.is_none() {
+                dump.add_header("TLS");
+                dump.add_lines(tls_struct.call_method0("dump")?.extract()?, 0);
+                dump.add_newline();
+            }
+        }
         Ok(dump.get_text())
     }
 
@@ -2746,6 +2761,16 @@ impl PE {
                     )?;
                 }
                 dict.set_item("Directories", directories_list)?;
+            }
+        }
+        let tls = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_TLS").cloned()
+        };
+        if let Some(tls) = tls {
+            let tls_struct = tls.bind(py).getattr("struct")?;
+            if !tls_struct.is_none() {
+                dict.set_item("TLS", tls_struct.call_method0("dump_dict")?)?;
             }
         }
         Ok(dict.into())
@@ -2916,6 +2941,8 @@ impl PE {
                 let value = *inner.state.section_alignment_warning.lock().unwrap();
                 Ok(PyBool::new(py, value).to_owned().into_any().unbind())
             }
+            "__IMAGE_TLS_DIRECTORY_format__" => Ok(crate::tls::tls_format_py(py, false)?),
+            "__IMAGE_TLS_DIRECTORY64_format__" => Ok(crate::tls::tls_format_py(py, true)?),
             "__data__" => {
                 let data = inner.state.data.read().unwrap();
                 Ok(PyBytes::new(py, &data).into())
@@ -3070,6 +3097,15 @@ impl PE {
         import_dllnames_only: bool,
     ) -> PyResult<()> {
         self.parse_data_directories_impl(py, directories, forwarded_exports_only, import_dllnames_only)
+    }
+
+    fn parse_directory_tls(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+        size: u64,
+    ) -> PyResult<Option<Py<crate::tls::TlsData>>> {
+        self.parse_directory_tls_impl(py, rva, size)
     }
 
     fn parse_relocations_directory(
