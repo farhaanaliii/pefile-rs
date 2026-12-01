@@ -1382,11 +1382,16 @@ impl PE {
                 let tls = self.parse_directory_tls_impl(py, rva as u64, size as u64)?;
                 Ok(tls.map(|tls| tls.into_any()))
             }
+            "IMAGE_DIRECTORY_ENTRY_DEBUG" => {
+                let debug = self.parse_debug_directory_impl(py, rva as u64, size as u64)?;
+                Ok(debug.map(|debug| {
+                    debug.into_pyobject(py).unwrap().into_any().unbind()
+                }))
+            }
             "IMAGE_DIRECTORY_ENTRY_EXPORT"
             | "IMAGE_DIRECTORY_ENTRY_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_RESOURCE"
             | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
-            | "IMAGE_DIRECTORY_ENTRY_DEBUG"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
             | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT" => Ok(None),
@@ -2608,6 +2613,29 @@ impl PE {
                 dump.add_newline();
             }
         }
+        let debug = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_DEBUG").cloned()
+        };
+        if let Some(debug) = debug {
+            dump.add_header("Debug information");
+            for entry in debug.bind(py).try_iter()? {
+                let entry = entry?;
+                let debug_struct = entry.getattr("struct")?;
+                dump.add_lines(debug_struct.call_method0("dump")?.extract()?, 0);
+                let debug_type: u32 = debug_struct.getattr("Type")?.extract()?;
+                match crate::debug::debug_type_name(debug_type) {
+                    Some(name) => dump.add_line(format!("Type: {name}"), 0),
+                    None => dump.add_line(format!("Type: {debug_type:#x}(Unknown)"), 0),
+                }
+                dump.add_newline();
+                let debug_entry = entry.getattr("entry")?;
+                if !debug_entry.is_none() {
+                    dump.add_lines(debug_entry.call_method0("dump")?.extract()?, 4);
+                    dump.add_newline();
+                }
+            }
+        }
         Ok(dump.get_text())
     }
 
@@ -2772,6 +2800,26 @@ impl PE {
             if !tls_struct.is_none() {
                 dict.set_item("TLS", tls_struct.call_method0("dump_dict")?)?;
             }
+        }
+        let debug = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_DEBUG").cloned()
+        };
+        if let Some(debug) = debug {
+            let debug_list = PyList::empty(py);
+            for entry in debug.bind(py).try_iter()? {
+                let entry = entry?;
+                let debug_struct = entry.getattr("struct")?;
+                let dbg_dict: Bound<'_, PyDict> =
+                    debug_struct.call_method0("dump_dict")?.extract()?;
+                let debug_type: u32 = debug_struct.getattr("Type")?.extract()?;
+                match crate::debug::debug_type_name(debug_type) {
+                    Some(name) => dbg_dict.set_item("Type", name)?,
+                    None => dbg_dict.set_item("Type", debug_type)?,
+                }
+                debug_list.append(dbg_dict)?;
+            }
+            dict.set_item("Debug information", debug_list)?;
         }
         Ok(dict.into())
     }
@@ -2943,6 +2991,9 @@ impl PE {
             }
             "__IMAGE_TLS_DIRECTORY_format__" => Ok(crate::tls::tls_format_py(py, false)?),
             "__IMAGE_TLS_DIRECTORY64_format__" => Ok(crate::tls::tls_format_py(py, true)?),
+            "__IMAGE_DEBUG_DIRECTORY_format__" => {
+                Ok(crate::debug::image_debug_directory_format_py(py)?)
+            }
             "__data__" => {
                 let data = inner.state.data.read().unwrap();
                 Ok(PyBytes::new(py, &data).into())
@@ -3106,6 +3157,15 @@ impl PE {
         size: u64,
     ) -> PyResult<Option<Py<crate::tls::TlsData>>> {
         self.parse_directory_tls_impl(py, rva, size)
+    }
+
+    fn parse_debug_directory(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+        size: u64,
+    ) -> PyResult<Option<Vec<Py<crate::debug::DebugData>>>> {
+        self.parse_debug_directory_impl(py, rva, size)
     }
 
     fn parse_relocations_directory(
