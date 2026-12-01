@@ -1567,6 +1567,7 @@ pub fn resource_type_name(id: u64) -> &'static str {
 pub fn lang_name(lang: u64) -> &'static str {
     LANG_PAIRS
         .iter()
+        .rev()
         .find(|(_, value)| *value == lang)
         .map(|(name, _)| *name)
         .unwrap_or("*unknown*")
@@ -1588,6 +1589,31 @@ pub fn sublang_name_for_lang(lang: u64, sublang: u64) -> String {
         .first()
         .map(|name| name.to_string())
         .unwrap_or_else(|| "*unknown*".to_string())
+}
+
+/// Decode bytes as ASCII with backslashreplace error handling: every byte
+/// >= 0x80 becomes \xNN, mirroring bytes.decode("ascii", "backslashreplace").
+pub fn decode_bytes_ascii_backslashreplace(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len());
+    for &byte in data {
+        if byte < 0x80 {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("\\x{byte:02x}"));
+        }
+    }
+    out
+}
+
+/// Decode bytes the way the original's dump_info does for its `encoding`
+/// argument: "ascii" escapes every non-ASCII byte, anything else decodes
+/// as UTF-8 with backslashreplace.
+pub fn decode_bytes_with_encoding(data: &[u8], encoding: &str) -> String {
+    if encoding.eq_ignore_ascii_case("ascii") {
+        decode_bytes_ascii_backslashreplace(data)
+    } else {
+        decode_bytes_backslashreplace(data)
+    }
 }
 
 /// Decode bytes as UTF-8 with backslashreplace error handling: each
@@ -1675,13 +1701,13 @@ fn merge_dict(py: Python<'_>, target: &Bound<'_, PyDict>, source: &Bound<'_, PyD
     Ok(())
 }
 
-fn entry_name_string(obj: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+fn entry_name_string(obj: &Bound<'_, PyAny>, encoding: &str) -> PyResult<Option<String>> {
     let name = obj.getattr("name")?;
     if name.is_none() {
         return Ok(None);
     }
     Ok(Some(
-        name.call_method1("decode", ("utf-8", "backslashreplace_"))?
+        name.call_method1("decode", (encoding, "backslashreplace_"))?
             .extract::<String>()?,
     ))
 }
@@ -1697,7 +1723,12 @@ fn sorted_string_entries(
     Ok(items)
 }
 
-pub fn dump_resource_directory_info(pe: &PE, py: Python<'_>, dump: &mut Dump) -> PyResult<()> {
+pub fn dump_resource_directory_info(
+    pe: &PE,
+    py: Python<'_>,
+    dump: &mut Dump,
+    encoding: &str,
+) -> PyResult<()> {
     let Some(root) = extra_get(pe, py, "DIRECTORY_ENTRY_RESOURCE") else {
         return Ok(());
     };
@@ -1707,7 +1738,7 @@ pub fn dump_resource_directory_info(pe: &PE, py: Python<'_>, dump: &mut Dump) ->
     let entries: Vec<PyObject> = root.getattr("entries")?.extract()?;
     for res_type_obj in entries {
         let res_type = res_type_obj.bind(py);
-        match entry_name_string(res_type)? {
+        match entry_name_string(res_type, encoding)? {
             Some(name) => dump.add_line(format!("Name: [{name}]"), 2),
             None => {
                 let id = struct_field_u64(res_type, "Id")?;
@@ -1724,7 +1755,7 @@ pub fn dump_resource_directory_info(pe: &PE, py: Python<'_>, dump: &mut Dump) ->
             let id_entries: Vec<PyObject> = directory.getattr("entries")?.extract()?;
             for resource_id_obj in id_entries {
                 let resource_id = resource_id_obj.bind(py);
-                match entry_name_string(resource_id)? {
+                match entry_name_string(resource_id, "utf-8")? {
                     Some(name) => dump.add_line(format!("Name: [{name}]"), 6),
                     None => {
                         let id = struct_field_u64(resource_id, "Id")?;
@@ -1776,7 +1807,7 @@ pub fn dump_resource_directory_info(pe: &PE, py: Python<'_>, dump: &mut Dump) ->
     Ok(())
 }
 
-pub fn dump_version_info(pe: &PE, py: Python<'_>, dump: &mut Dump) -> PyResult<()> {
+pub fn dump_version_info(pe: &PE, py: Python<'_>, dump: &mut Dump, encoding: &str) -> PyResult<()> {
     let Some(vs_list) = extra_get(pe, py, "VS_VERSIONINFO") else {
         return Ok(());
     };
@@ -1826,7 +1857,7 @@ pub fn dump_version_info(pe: &PE, py: Python<'_>, dump: &mut Dump) -> PyResult<(
                             dump.add_line(
                                 format!(
                                     "  LangID: {}",
-                                    decode_bytes_backslashreplace(&lang_id)
+                                    decode_bytes_with_encoding(&lang_id, encoding)
                                 ),
                                 0,
                             );
@@ -1842,8 +1873,8 @@ pub fn dump_version_info(pe: &PE, py: Python<'_>, dump: &mut Dump) -> PyResult<(
                                 dump.add_line(
                                     format!(
                                         "    {}: {}",
-                                        decode_bytes_backslashreplace(&key),
-                                        decode_bytes_backslashreplace(&value)
+                                        decode_bytes_with_encoding(&key, encoding),
+                                        decode_bytes_with_encoding(&value, encoding)
                                     ),
                                     0,
                                 );

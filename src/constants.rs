@@ -529,7 +529,7 @@ pub fn register_constants(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("UNWIND_INFO_FLAGS", two_way_dict(py, UNWIND_INFO_FLAGS_PAIRS)?)?;
     module.add("REGISTERS", two_way_dict(py, REGISTERS_PAIRS)?)?;
     module.add("RESOURCE_TYPE", two_way_dict(py, RESOURCE_TYPE_PAIRS)?)?;
-    module.add("LANG", plain_dict(py, LANG_PAIRS)?)?;
+    module.add("LANG", two_way_dict(py, LANG_PAIRS)?)?;
     module.add("SUBLANG", plain_dict(py, SUBLANG_PAIRS)?)?;
     Ok(())
 }

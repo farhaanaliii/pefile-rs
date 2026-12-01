@@ -2537,7 +2537,6 @@ impl PE {
     }
 
     pub fn dump_info_impl(&self, py: Python<'_>, encoding: &str) -> PyResult<String> {
-        let _ = encoding;
         crate::exports::ensure_export_directory_parsed(self, py, None)?;
         let mut dump = Dump::new();
         let warnings = {
@@ -2699,11 +2698,11 @@ impl PE {
                 dump.add_newline();
             }
         }
-        crate::resources::dump_version_info(self, py, &mut dump)?;
-        crate::exports::dump_export_info(self, py, &mut dump)?;
-        crate::imports::dump_import_info(self, py, &mut dump)?;
-        crate::imports::dump_delay_import_info(self, py, &mut dump)?;
-        crate::resources::dump_resource_directory_info(self, py, &mut dump)?;
+        crate::resources::dump_version_info(self, py, &mut dump, encoding)?;
+        crate::exports::dump_export_info(self, py, &mut dump, encoding)?;
+        crate::imports::dump_import_info(self, py, &mut dump, encoding)?;
+        crate::imports::dump_delay_import_info(self, py, &mut dump, encoding)?;
+        crate::resources::dump_resource_directory_info(self, py, &mut dump, encoding)?;
         let tls = {
             let inner = self.inner.lock().unwrap();
             inner.extra.get("DIRECTORY_ENTRY_TLS").cloned()

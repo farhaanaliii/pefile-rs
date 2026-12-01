@@ -937,7 +937,7 @@ impl PE {
     }
 }
 
-pub fn dump_export_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> PyResult<()> {
+pub fn dump_export_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump, encoding: &str) -> PyResult<()> {
     let export = {
         let inner = pe.inner.lock().unwrap();
         inner.extra.get("DIRECTORY_ENTRY_EXPORT").cloned()
@@ -969,7 +969,7 @@ pub fn dump_export_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> 
             Some(forwarder) if !forwarder.is_empty() => dump.add_line(
                 format!(
                     " forwarder: {}",
-                    crate::resources::decode_bytes_backslashreplace(&forwarder)
+                    crate::resources::decode_bytes_with_encoding(&forwarder, encoding)
                 ),
                 0,
             ),

@@ -2612,7 +2612,7 @@ pub fn register_imports(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-pub fn dump_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> PyResult<()> {
+pub fn dump_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump, encoding: &str) -> PyResult<()> {
     let imports = {
         let inner = pe.inner.lock().unwrap();
         inner.extra.get("DIRECTORY_ENTRY_IMPORT").cloned()
@@ -2633,7 +2633,7 @@ pub fn dump_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> 
             dump.add(
                 format!(
                     "  Name -> {}",
-                    crate::resources::decode_bytes_backslashreplace(&name)
+                    crate::resources::decode_bytes_with_encoding(&name, encoding)
                 ),
                 0,
             );
@@ -2674,8 +2674,8 @@ pub fn dump_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> 
                 dump.add(
                     format!(
                         "{}.{} Hint[{}]",
-                        crate::resources::decode_bytes_backslashreplace(&dll),
-                        crate::resources::decode_bytes_backslashreplace(&name),
+                        crate::resources::decode_bytes_with_encoding(&dll, encoding),
+                        crate::resources::decode_bytes_with_encoding(&name, encoding),
                         match hint {
                             Some(hint) => hint.to_string(),
                             None => "None".to_string(),
@@ -2694,7 +2694,7 @@ pub fn dump_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> 
     Ok(())
 }
 
-pub fn dump_delay_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> PyResult<()> {
+pub fn dump_delay_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump, encoding: &str) -> PyResult<()> {
     let imports = {
         let inner = pe.inner.lock().unwrap();
         inner.extra.get("DIRECTORY_ENTRY_DELAY_IMPORT").cloned()
@@ -2710,7 +2710,7 @@ pub fn dump_delay_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dum
         dump.add_lines(lines, 0);
         dump.add_newline();
         let dll: Vec<u8> = module.getattr("dll")?.extract()?;
-        let dll_text = crate::resources::decode_bytes_backslashreplace(&dll);
+        let dll_text = crate::resources::decode_bytes_with_encoding(&dll, encoding);
         let module_imports: Vec<Py<ImportData>> = module.getattr("imports")?.extract()?;
         for symbol in &module_imports {
             let borrowed = symbol.bind(py).borrow();
@@ -2732,7 +2732,7 @@ pub fn dump_delay_import_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dum
                 dump.add(
                     format!(
                         "{dll_text}.{} Hint[{}]",
-                        crate::resources::decode_bytes_backslashreplace(&name),
+                        crate::resources::decode_bytes_with_encoding(&name, encoding),
                         match hint {
                             Some(hint) => hint.to_string(),
                             None => "None".to_string(),
