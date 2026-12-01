@@ -1312,14 +1312,12 @@ impl PE {
         );
         for visit in visits {
             if let Some(call) = &visit.parse {
-                // The export directory is parsed lazily on first access, so
-                // that ExportData can hold a real reference to its owning
-                // PE. A construction-time full load (no Py<PE> yet) skips
-                // it; explicit full_load / parse_data_directories calls
-                // carry the PE object and parse it.
-                if visit.entry_name == "IMAGE_DIRECTORY_ENTRY_EXPORT" && pe_obj.is_none() {
-                    continue;
-                }
+                // The export directory is parsed in dispatch order like
+                // every other directory, so its warnings land where the
+                // original puts them. A construction-time full load has
+                // no Py<PE> yet, so ExportData.pe starts as None and is
+                // filled in by ensure_export_directory_parsed on first
+                // access through a getter.
                 let value = if call.forwarded_only || call.dllnames_only {
                     self.parse_directory_entry(
                         py,

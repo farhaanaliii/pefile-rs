@@ -850,6 +850,28 @@ impl PE {
     }
 }
 
+fn fixup_export_pe(pe: &PE, py: Python<'_>, pe_obj: Py<PE>) -> PyResult<()> {
+    let export = {
+        let inner = pe.inner.lock().unwrap();
+        inner.extra.get("DIRECTORY_ENTRY_EXPORT").cloned()
+    };
+    let Some(export) = export else {
+        return Ok(());
+    };
+    let export_dir: Py<ExportDirData> = export.extract(py)?;
+    let symbols = {
+        let borrowed = export_dir.bind(py).borrow();
+        borrowed.symbols.clone()
+    };
+    for symbol in &symbols {
+        let mut borrowed = symbol.bind(py).borrow_mut();
+        if borrowed.pe.is_none() {
+            borrowed.pe = Some(pe_obj.clone_ref(py));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_export_directory_parsed(
     pe: &PE,
     py: Python<'_>,
@@ -863,14 +885,19 @@ pub(crate) fn ensure_export_directory_parsed(
             inner.fast_load,
         )
     };
-    if attempted || has_export || fast_load {
+    if fast_load {
         return Ok(());
     }
-    {
-        let mut inner = pe.inner.lock().unwrap();
-        inner.export_parse_attempted = true;
+    if !attempted && !has_export {
+        {
+            let mut inner = pe.inner.lock().unwrap();
+            inner.export_parse_attempted = true;
+        }
+        pe.parse_data_directories_impl_with_pe(py, Some(vec![0]), false, false, pe_obj.clone())?;
     }
-    pe.parse_data_directories_impl_with_pe(py, Some(vec![0]), false, false, pe_obj)?;
+    if let Some(pe_obj) = pe_obj {
+        fixup_export_pe(pe, py, pe_obj)?;
+    }
     Ok(())
 }
 
