@@ -1,3 +1,4 @@
+mod certificates;
 mod constants;
 mod errors;
 mod pe;
@@ -22,6 +23,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<RichHeader>()?;
 
     constants::register_constants(module)?;
+
+    certificates::register_certificates(module)?;
 
     Ok(())
 }
