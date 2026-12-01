@@ -43,7 +43,9 @@ use pyo3::types::PyList;
 use pyo3::types::PyTuple;
 
 use crate::constants::DIRECTORY_ENTRY_TYPES;
-use crate::errors::{is_pe_format_error, pe_format_error};
+use crate::errors::{
+    failed_to_process_directory_warning_for_error, is_pe_format_error, pe_format_error,
+};
 
 /// Number of data directory entries, IMAGE_NUMBEROF_DIRECTORY_ENTRIES.
 pub const IMAGE_NUMBEROF_DIRECTORY_ENTRIES: usize = 16;
@@ -566,17 +568,6 @@ fn parse_directories_arg(
     Ok((Some(Vec::new()), list.into_any().into(), true))
 }
 
-pub(crate) fn pe_format_error_message(py: Python<'_>, error: &PyErr) -> String {
-    match error
-        .value(py)
-        .call_method0("__str__")
-        .and_then(|text| text.extract::<String>())
-    {
-        Ok(message) => message,
-        Err(_) => format!("{}", error),
-    }
-}
-
 /// Python wrapper for parse_data_directory_table.
 #[pyfunction]
 #[pyo3(name = "parse_data_directory_table")]
@@ -672,11 +663,13 @@ fn parse_data_directories_py(
                         Ok(value) => Some(value.unbind()),
                         Err(error) => {
                             if is_pe_format_error(py, &error) {
-                                warnings.push(format!(
-                                    "Failed to process directory \"{}\": {}",
-                                    visit.entry_name,
-                                    pe_format_error_message(py, &error)
-                                ));
+                                warnings.push(
+                                    failed_to_process_directory_warning_for_error(
+                                        py,
+                                        visit.entry_name,
+                                        &error,
+                                    ),
+                                );
                                 None
                             } else {
                                 return Err(error);

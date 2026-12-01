@@ -11,9 +11,11 @@ use crate::constants::{
     DLL_CHARACTERISTICS_PAIRS, IMAGE_CHARACTERISTICS_PAIRS, SECTION_CHARACTERISTICS_PAIRS,
 };
 use crate::directories::{
-    directory_attribute_name, pe_format_error_message, visit_data_directories, DirSelector,
+    directory_attribute_name, visit_data_directories, DirSelector,
 };
-use crate::errors::{is_pe_format_error, pe_format_error};
+use crate::errors::{
+    failed_to_process_directory_warning_for_error, is_pe_format_error, pe_format_error,
+};
 use crate::structure::{
     build_state, pack_state, state_get_u64, unpack_state, PeState, SectionStructure,
     Structure, StructureState,
@@ -1294,11 +1296,13 @@ impl PE {
                         Err(error) => {
                             if is_pe_format_error(py, &error) {
                                 let inner = self.inner.lock().unwrap();
-                                inner.state.add_warning(format!(
-                                    "Failed to process directory \"{}\": {}",
-                                    visit.entry_name,
-                                    pe_format_error_message(py, &error)
-                                ));
+                                inner.state.add_warning(
+                                    failed_to_process_directory_warning_for_error(
+                                        py,
+                                        visit.entry_name,
+                                        &error,
+                                    ),
+                                );
                                 None
                             } else {
                                 return Err(error);

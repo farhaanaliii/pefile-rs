@@ -17,7 +17,7 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__contact__", "ero.carrera@gmail.com")?;
     module.add("fast_load", false)?;
 
-    errors::init_pe_format_error(module.py(), module)?;
+    errors::register_errors(module)?;
     module.add_class::<Structure>()?;
     module.add_class::<StructureWithBitfields>()?;
     module.add_class::<SectionStructure>()?;
