@@ -1484,7 +1484,12 @@ impl PE {
                     imports.into_pyobject(py).unwrap().into_any().unbind()
                 }))
             }
-            "IMAGE_DIRECTORY_ENTRY_EXCEPTION" => Ok(None),
+            "IMAGE_DIRECTORY_ENTRY_EXCEPTION" => {
+                let exceptions = self.parse_directory_exceptions_impl(py, rva as u64, size as u64)?;
+                Ok(exceptions.map(|exceptions| {
+                    exceptions.into_pyobject(py).unwrap().into_any().unbind()
+                }))
+            }
             _ => Ok(None),
         }
     }
@@ -2758,6 +2763,7 @@ impl PE {
             }
         }
         crate::relocations::dump_relocations_info(self, py, &mut dump)?;
+        crate::exceptions::dump_exceptions_info(self, py, &mut dump)?;
         Ok(dump.get_text())
     }
 
@@ -2917,6 +2923,7 @@ impl PE {
         crate::resources::dump_version_info_dict(self, py, &dict)?;
         crate::exports::dump_export_dict(self, py, &dict)?;
         crate::imports::dump_import_dict(self, py, &dict)?;
+        crate::bound_imports::dump_bound_import_dict(self, py, &dict)?;
         crate::imports::dump_delay_import_dict(self, py, &dict)?;
         crate::resources::dump_resource_directory_dict(self, py, &dict)?;
         let tls = {

@@ -886,6 +886,20 @@ impl StructureWithBitfields {
     pub fn wrap(py: Python<'_>, state: StructureState) -> PyResult<Py<StructureWithBitfields>> {
         Py::new(py, Self::from_state(state))
     }
+
+    pub fn unpack_rust(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
+        let mut state = self.state.lock().unwrap();
+        unpack_state(py, &mut state, data)
+    }
+
+    pub fn pack_rust(&self, py: Python<'_>) -> PyResult<Vec<u8>> {
+        let mut state = self.state.lock().unwrap();
+        pack_state(py, &mut state)
+    }
+
+    pub fn sizeof_rust(&self) -> usize {
+        self.state.lock().unwrap().format_length
+    }
 }
 
 #[pymethods]

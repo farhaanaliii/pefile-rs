@@ -209,6 +209,42 @@ pub fn dump_bound_import_info(
     Ok(())
 }
 
+pub fn dump_bound_import_dict(
+    pe: &PE,
+    py: Python<'_>,
+    dict: &Bound<'_, pyo3::types::PyDict>,
+) -> PyResult<()> {
+    let imports = {
+        let inner = pe.inner.lock().unwrap();
+        inner.extra.get("DIRECTORY_ENTRY_BOUND_IMPORT").cloned()
+    };
+    let Some(imports) = imports else {
+        return Ok(());
+    };
+    let all = PyList::empty(py);
+    for desc in imports.bind(py).try_iter()? {
+        let desc = desc?;
+        let desc_struct: Py<Structure> = desc.getattr("struct")?.extract()?;
+        let desc_dict: Bound<'_, pyo3::types::PyDict> =
+            desc_struct.bind(py).call_method0("dump_dict")?.extract()?;
+        let name: Vec<u8> = desc.getattr("name")?.extract()?;
+        desc_dict.set_item("DLL", PyBytes::new(py, &name))?;
+        all.append(desc_dict)?;
+        let entries: Vec<Py<BoundImportRefData>> = desc.getattr("entries")?.extract()?;
+        for entry in &entries {
+            let entry_struct = entry.bind(py).borrow().struct_obj.clone_ref(py);
+            let ref_dict: Bound<'_, pyo3::types::PyDict> = entry_struct
+                .bind(py)
+                .call_method0("dump_dict")?
+                .extract()?;
+            let entry_name = entry.bind(py).borrow().name.clone();
+            ref_dict.set_item("DLL", PyBytes::new(py, &entry_name))?;
+        }
+    }
+    dict.set_item("Bound imports", all)?;
+    Ok(())
+}
+
 pub fn register_bound_imports(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<BoundImportDescData>()?;
     module.add_class::<BoundImportRefData>()?;
