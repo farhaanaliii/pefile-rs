@@ -7,6 +7,7 @@ mod relocations;
 mod sections;
 mod debug;
 mod helpers;
+mod imports;
 mod resources;
 mod structure;
 mod tls;
@@ -46,6 +47,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     resources::register_resources(module)?;
 
     helpers::register_helpers(module)?;
+
+    imports::register_imports(module)?;
 
     Ok(())
 }

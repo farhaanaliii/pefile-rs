@@ -282,6 +282,7 @@ pub struct PeInner {
     pub max_symbol_exports: u64,
     pub max_repeated_symbol: u64,
     pub max_repeated_import_addresses: u64,
+    pub total_import_symbols: u64,
     pub last_used_section: Option<Py<SectionStructure>>,
     pub from_file: Option<bool>,
     pub structures_py: Vec<Py<PyAny>>,
@@ -305,6 +306,7 @@ impl PeInner {
             max_symbol_exports: 0x2000,
             max_repeated_symbol: 120,
             max_repeated_import_addresses: 15,
+            total_import_symbols: 0,
             last_used_section: None,
             from_file: None,
             structures_py: Vec::new(),
@@ -1259,6 +1261,23 @@ impl PE {
         forwarded_exports_only: bool,
         import_dllnames_only: bool,
     ) -> PyResult<()> {
+        self.parse_data_directories_impl_with_pe(
+            py,
+            directories,
+            forwarded_exports_only,
+            import_dllnames_only,
+            None,
+        )
+    }
+
+    pub fn parse_data_directories_impl_with_pe(
+        &self,
+        py: Python<'_>,
+        directories: Option<Vec<u64>>,
+        forwarded_exports_only: bool,
+        import_dllnames_only: bool,
+        pe_obj: Option<Py<PE>>,
+    ) -> PyResult<()> {
         let snapshots = self.data_directory_snapshots(py)?;
         let selectors = directories.map(|dirs| {
             dirs.into_iter()
@@ -1283,6 +1302,7 @@ impl PE {
                         call.size,
                         call.forwarded_only,
                         call.dllnames_only,
+                        pe_obj.as_ref(),
                     )?
                 } else {
                     match self.parse_directory_entry(
@@ -1292,6 +1312,7 @@ impl PE {
                         call.size,
                         false,
                         false,
+                        pe_obj.as_ref(),
                     ) {
                         Ok(value) => value,
                         Err(error) => {
@@ -1361,6 +1382,7 @@ impl PE {
         size: u32,
         forwarded_only: bool,
         dllnames_only: bool,
+        pe_obj: Option<&Py<PE>>,
     ) -> PyResult<Option<Py<PyAny>>> {
         let _ = (py, rva, size, forwarded_only, dllnames_only);
         match entry_name {
@@ -1393,12 +1415,33 @@ impl PE {
                     debug.into_pyobject(py).unwrap().into_any().unbind()
                 }))
             }
+            "IMAGE_DIRECTORY_ENTRY_IMPORT" => {
+                let imports = self.parse_import_directory_impl(
+                    py,
+                    pe_obj.cloned(),
+                    rva as u64,
+                    size as u64,
+                    dllnames_only,
+                )?;
+                Ok(Some(
+                    imports.into_pyobject(py)?.into_any().unbind(),
+                ))
+            }
+            "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT" => {
+                let imports = self.parse_delay_import_directory_impl(
+                    py,
+                    pe_obj.cloned(),
+                    rva as u64,
+                    size as u64,
+                )?;
+                Ok(Some(
+                    imports.into_pyobject(py)?.into_any().unbind(),
+                ))
+            }
             "IMAGE_DIRECTORY_ENTRY_EXPORT"
-            | "IMAGE_DIRECTORY_ENTRY_IMPORT"
             | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
-            | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT"
-            | "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT" => Ok(None),
+            | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => Ok(None),
             _ => Ok(None),
         }
     }
@@ -1491,7 +1534,15 @@ impl PE {
     }
 
     pub fn full_load_impl(&self, py: Python<'_>) -> PyResult<()> {
-        self.parse_data_directories_impl(py, None, false, false)?;
+        self.full_load_impl_with_pe(py, None)
+    }
+
+    pub fn full_load_impl_with_pe(
+        &self,
+        py: Python<'_>,
+        pe_obj: Option<Py<PE>>,
+    ) -> PyResult<()> {
+        self.parse_data_directories_impl_with_pe(py, None, false, false, pe_obj)?;
         let rich_header = self.parse_rich_header_impl(py)?;
         let mut inner = self.inner.lock().unwrap();
         match rich_header {
@@ -2606,6 +2657,8 @@ impl PE {
             }
         }
         crate::resources::dump_version_info(self, py, &mut dump)?;
+        crate::imports::dump_import_info(self, py, &mut dump)?;
+        crate::imports::dump_delay_import_info(self, py, &mut dump)?;
         crate::resources::dump_resource_directory_info(self, py, &mut dump)?;
         let tls = {
             let inner = self.inner.lock().unwrap();
@@ -2798,6 +2851,8 @@ impl PE {
             }
         }
         crate::resources::dump_version_info_dict(self, py, &dict)?;
+        crate::imports::dump_import_dict(self, py, &dict)?;
+        crate::imports::dump_delay_import_dict(self, py, &dict)?;
         crate::resources::dump_resource_directory_dict(self, py, &dict)?;
         let tls = {
             let inner = self.inner.lock().unwrap();
@@ -3124,8 +3179,10 @@ impl PE {
         Ok(())
     }
 
-    fn full_load(&self, py: Python<'_>) -> PyResult<()> {
-        self.full_load_impl(py)
+    fn full_load(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<()> {
+        let pe_obj: Py<PE> = slf.into_pyobject(py)?.unbind();
+        let borrowed = pe_obj.bind(py).borrow();
+        borrowed.full_load_impl_with_pe(py, Some(pe_obj.clone_ref(py)))
     }
 
     #[pyo3(signature = (filename=None))]
@@ -3149,13 +3206,21 @@ impl PE {
 
     #[pyo3(signature = (directories=None, forwarded_exports_only=false, import_dllnames_only=false))]
     fn parse_data_directories(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'_>,
         directories: Option<Vec<u64>>,
         forwarded_exports_only: bool,
         import_dllnames_only: bool,
     ) -> PyResult<()> {
-        self.parse_data_directories_impl(py, directories, forwarded_exports_only, import_dllnames_only)
+        let pe_obj: Py<PE> = slf.into_pyobject(py)?.unbind();
+        let borrowed = pe_obj.bind(py).borrow();
+        borrowed.parse_data_directories_impl_with_pe(
+            py,
+            directories,
+            forwarded_exports_only,
+            import_dllnames_only,
+            Some(pe_obj.clone_ref(py)),
+        )
     }
 
     fn parse_directory_tls(
