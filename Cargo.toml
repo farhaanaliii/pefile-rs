@@ -11,7 +11,7 @@ name = "pefile_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.26", features = ["extension-module", "abi3-py39", "py-clone"] }
+pyo3 = { version = "0.26", features = ["extension-module", "abi3-py39", "py-clone", "multiple-pymethods"] }
 digest = "0.10"
 md-5 = "0.10"
 sha1 = "0.10"

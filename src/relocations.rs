@@ -198,7 +198,7 @@ impl PE {
                 Ok(Some(wrapped))
             }
             Err(err) => {
-                let message = format!("{err}");
+                let message = crate::errors::py_err_str(py, &err);
                 let inner = self.inner.lock().unwrap();
                 inner.state.add_warning(format!(
                     "Corrupt header \"{}\" at file offset {file_offset}. Exception: {message}",

@@ -59,6 +59,16 @@ pub fn is_pe_format_error(py: Python<'_>, err: &PyErr) -> bool {
     err.get_type(py).is(pe_format_error_type(py).bind(py))
 }
 
+/// Python str(err): the exact text the original interpolates into its
+/// warnings. PyErr's Display carries the exception type prefix
+/// ("PEFormatError: ..."), which the original never renders.
+pub fn py_err_str(py: Python<'_>, err: &PyErr) -> String {
+    err.value(py)
+        .str()
+        .and_then(|text| text.extract::<String>())
+        .unwrap_or_else(|_| format!("{err}"))
+}
+
 pub fn pe_format_error_value<'py>(py: Python<'py>, err: &PyErr) -> Option<Bound<'py, PyAny>> {
     err.value(py).getattr("value").ok()
 }

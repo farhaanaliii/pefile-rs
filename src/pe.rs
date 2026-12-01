@@ -357,7 +357,7 @@ impl PE {
                 Ok(Some(wrapped))
             }
             Err(err) => {
-                let message = format!("{err}");
+                let message = crate::errors::py_err_str(py, &err);
                 let inner = self.inner.lock().unwrap();
                 inner.state.add_warning(format!(
                     "Corrupt header \"{}\" at file offset {file_offset}. Exception: {message}",
@@ -1382,6 +1382,11 @@ impl PE {
                 let tls = self.parse_directory_tls_impl(py, rva as u64, size as u64)?;
                 Ok(tls.map(|tls| tls.into_any()))
             }
+            "IMAGE_DIRECTORY_ENTRY_RESOURCE" => {
+                let resources =
+                    self.parse_resources_directory_dispatch_impl(py, rva as u64, size as u64)?;
+                Ok(resources.map(|resources| resources.into_any()))
+            }
             "IMAGE_DIRECTORY_ENTRY_DEBUG" => {
                 let debug = self.parse_debug_directory_impl(py, rva as u64, size as u64)?;
                 Ok(debug.map(|debug| {
@@ -1390,7 +1395,6 @@ impl PE {
             }
             "IMAGE_DIRECTORY_ENTRY_EXPORT"
             | "IMAGE_DIRECTORY_ENTRY_IMPORT"
-            | "IMAGE_DIRECTORY_ENTRY_RESOURCE"
             | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
             | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT"
@@ -2601,6 +2605,8 @@ impl PE {
                 dump.add_newline();
             }
         }
+        crate::resources::dump_version_info(self, py, &mut dump)?;
+        crate::resources::dump_resource_directory_info(self, py, &mut dump)?;
         let tls = {
             let inner = self.inner.lock().unwrap();
             inner.extra.get("DIRECTORY_ENTRY_TLS").cloned()
@@ -2791,6 +2797,8 @@ impl PE {
                 dict.set_item("Directories", directories_list)?;
             }
         }
+        crate::resources::dump_version_info_dict(self, py, &dict)?;
+        crate::resources::dump_resource_directory_dict(self, py, &dict)?;
         let tls = {
             let inner = self.inner.lock().unwrap();
             inner.extra.get("DIRECTORY_ENTRY_TLS").cloned()
