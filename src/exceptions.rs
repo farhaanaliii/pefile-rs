@@ -630,6 +630,8 @@ impl UnwindInfo {
                 borrowed.length_in_code_structures_impl(py, &code_info, &slf_py)?
             };
             let opc_size = 2 * len_in_codes;
+            let op_file_offset =
+                slf.borrow().base_file_offset(py).unwrap_or(0) + ro as u64;
             {
                 let mut borrowed = op.bind(py).borrow_mut();
                 borrowed.initialize_impl(
@@ -637,7 +639,7 @@ impl UnwindInfo {
                     &code_info,
                     &data[ro..ro + opc_size],
                     &slf_py,
-                    slf.borrow().base_file_offset(py).unwrap_or(0) + ro as u64,
+                    op_file_offset,
                 )?;
             }
             ro += opc_size;
