@@ -1231,8 +1231,13 @@ impl PE {
                         }
                         name_bytes[..end].to_vec()
                     };
-                    let is_driver = self.is_driver_impl(py)?;
-                    if !(trimmed == b"PAGE" && is_driver) {
+                    let is_page = trimmed == b"PAGE";
+                    let is_driver = if is_page {
+                        self.is_driver_impl(py)?
+                    } else {
+                        false
+                    };
+                    if !(is_page && is_driver) {
                         let index_in_file = {
                             let bound = section.bind(py);
                             let state_ref_32 = bound.borrow();
