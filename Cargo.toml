@@ -7,7 +7,7 @@ license = "GPL-3.0"
 authors = ["Farhan Ali <i.farhanali.dev@gmail.com>"]
 
 [lib]
-name = "pefile"
+name = "pefile_rs"
 crate-type = ["cdylib"]
 
 [dependencies]

@@ -1,6 +1,6 @@
 # pefile-rs
 
-A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile) library, built to be a 100 percent public-API compatible drop-in replacement. Any code that does `import pefile` should keep working unchanged against this module, only faster.
+A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile) library, built to be a 100 percent public-API compatible drop-in replacement. Import it as `pefile_rs`, or as a drop-in with `import pefile_rs as pefile`, and existing pefile code keeps working unchanged, only faster.
 
 ## What it is
 
@@ -19,10 +19,18 @@ maturin develop
 That builds the extension in place. After that:
 
 ```python
-import pefile
+import pefile_rs
+
+pe = pefile_rs.PE("example.exe")
+print(pe.FILE_HEADER.NumberOfSections)
+```
+
+Drop-in usage for existing pefile code:
+
+```python
+import pefile_rs as pefile
 
 pe = pefile.PE("example.exe")
-print(pe.FILE_HEADER.NumberOfSections)
 ```
 
 ## Install
