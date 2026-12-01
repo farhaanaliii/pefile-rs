@@ -1478,7 +1478,13 @@ impl PE {
                     self.parse_directory_load_config_impl(py, rva as u64, size as u64)?;
                 Ok(load_config.map(|load_config| load_config.into_any()))
             }
-            "IMAGE_DIRECTORY_ENTRY_EXCEPTION" | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => Ok(None),
+            "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => {
+                let imports = self.parse_directory_bound_imports_impl(py, rva as u64, size as u64)?;
+                Ok(imports.map(|imports| {
+                    imports.into_pyobject(py).unwrap().into_any().unbind()
+                }))
+            }
+            "IMAGE_DIRECTORY_ENTRY_EXCEPTION" => Ok(None),
             _ => Ok(None),
         }
     }
@@ -2701,6 +2707,7 @@ impl PE {
         crate::resources::dump_version_info(self, py, &mut dump, encoding)?;
         crate::exports::dump_export_info(self, py, &mut dump, encoding)?;
         crate::imports::dump_import_info(self, py, &mut dump, encoding)?;
+        crate::bound_imports::dump_bound_import_info(self, py, &mut dump, encoding)?;
         crate::imports::dump_delay_import_info(self, py, &mut dump, encoding)?;
         crate::resources::dump_resource_directory_info(self, py, &mut dump, encoding)?;
         let tls = {

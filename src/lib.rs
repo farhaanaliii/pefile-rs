@@ -1,3 +1,4 @@
+mod bound_imports;
 mod certificates;
 mod constants;
 mod directories;
@@ -55,6 +56,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     imports::register_imports(module)?;
 
     exports::register_exports(module)?;
+
+    bound_imports::register_bound_imports(module)?;
 
     Ok(())
 }
