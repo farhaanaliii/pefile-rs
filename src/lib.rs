@@ -2,6 +2,7 @@ mod certificates;
 mod constants;
 mod directories;
 mod errors;
+mod load_config;
 mod pe;
 mod relocations;
 mod sections;
@@ -42,6 +43,8 @@ fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
     relocations::register_relocations(module)?;
 
     tls::register_tls(module)?;
+
+    load_config::register_load_config(module)?;
 
     debug::register_debug(module)?;
 

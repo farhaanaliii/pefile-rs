@@ -1468,9 +1468,12 @@ impl PE {
                 )?;
                 Ok(exports.map(|exports| exports.into_any()))
             }
-            "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
-            | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
-            | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => Ok(None),
+            "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG" => {
+                let load_config =
+                    self.parse_directory_load_config_impl(py, rva as u64, size as u64)?;
+                Ok(load_config.map(|load_config| load_config.into_any()))
+            }
+            "IMAGE_DIRECTORY_ENTRY_EXCEPTION" | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => Ok(None),
             _ => Ok(None),
         }
     }
@@ -2703,6 +2706,18 @@ impl PE {
                 dump.add_newline();
             }
         }
+        let load_config = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_LOAD_CONFIG").cloned()
+        };
+        if let Some(load_config) = load_config {
+            let load_config_struct = load_config.bind(py).getattr("struct")?;
+            if !load_config_struct.is_none() {
+                dump.add_header("LOAD_CONFIG");
+                dump.add_lines(load_config_struct.call_method0("dump")?.extract()?, 0);
+                dump.add_newline();
+            }
+        }
         let debug = {
             let inner = self.inner.lock().unwrap();
             inner.extra.get("DIRECTORY_ENTRY_DEBUG").cloned()
@@ -2895,6 +2910,19 @@ impl PE {
             let tls_struct = tls.bind(py).getattr("struct")?;
             if !tls_struct.is_none() {
                 dict.set_item("TLS", tls_struct.call_method0("dump_dict")?)?;
+            }
+        }
+        let load_config = {
+            let inner = self.inner.lock().unwrap();
+            inner.extra.get("DIRECTORY_ENTRY_LOAD_CONFIG").cloned()
+        };
+        if let Some(load_config) = load_config {
+            let load_config_struct = load_config.bind(py).getattr("struct")?;
+            if !load_config_struct.is_none() {
+                dict.set_item(
+                    "LOAD_CONFIG",
+                    load_config_struct.call_method0("dump_dict")?,
+                )?;
             }
         }
         let debug = {
@@ -3090,6 +3118,12 @@ impl PE {
             }
             "__IMAGE_TLS_DIRECTORY_format__" => Ok(crate::tls::tls_format_py(py, false)?),
             "__IMAGE_TLS_DIRECTORY64_format__" => Ok(crate::tls::tls_format_py(py, true)?),
+            "__IMAGE_LOAD_CONFIG_DIRECTORY_format__" => {
+                Ok(crate::load_config::load_config_format_py(py, false)?)
+            }
+            "__IMAGE_LOAD_CONFIG_DIRECTORY64_format__" => {
+                Ok(crate::load_config::load_config_format_py(py, true)?)
+            }
             "__IMAGE_DEBUG_DIRECTORY_format__" => {
                 Ok(crate::debug::image_debug_directory_format_py(py)?)
             }
@@ -3273,6 +3307,39 @@ impl PE {
         size: u64,
     ) -> PyResult<Option<Py<crate::tls::TlsData>>> {
         self.parse_directory_tls_impl(py, rva, size)
+    }
+
+    fn parse_directory_load_config(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+        size: u64,
+    ) -> PyResult<Option<Py<crate::load_config::LoadConfigData>>> {
+        self.parse_directory_load_config_impl(py, rva, size)
+    }
+
+    fn parse_dynamic_relocations(
+        &self,
+        py: Python<'_>,
+        dynamic_value_reloc_table_offset: u64,
+        dynamic_value_reloc_table_section: u64,
+    ) -> PyResult<Option<Vec<PyObject>>> {
+        self.parse_dynamic_relocations_impl(
+            py,
+            dynamic_value_reloc_table_offset,
+            dynamic_value_reloc_table_section,
+        )
+    }
+
+    fn parse_function_override_data(
+        &self,
+        py: Python<'_>,
+        rva: u64,
+    ) -> PyResult<(
+        Vec<Py<crate::load_config::FunctionOverrideDynamicRelocationData>>,
+        Vec<Py<crate::load_config::BddDynamicRelocationData>>,
+    )> {
+        self.parse_function_override_data_impl(py, rva)
     }
 
     fn parse_debug_directory(
