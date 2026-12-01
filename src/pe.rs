@@ -2750,6 +2750,7 @@ impl PE {
                 }
             }
         }
+        crate::relocations::dump_relocations_info(self, py, &mut dump)?;
         Ok(dump.get_text())
     }
 
@@ -2954,6 +2955,7 @@ impl PE {
             }
             dict.set_item("Debug information", debug_list)?;
         }
+        crate::relocations::dump_relocations_dict(self, py, &dict)?;
         Ok(dict.into())
     }
 }

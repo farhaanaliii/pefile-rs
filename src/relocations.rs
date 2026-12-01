@@ -2,12 +2,85 @@ use std::collections::{HashMap, HashSet};
 
 use pyo3::exceptions::PyAttributeError;
 use pyo3::prelude::*;
-use pyo3::types::PyList;
+use pyo3::types::{PyDict, PyList};
 
+use crate::constants::RELOCATION_TYPE_PAIRS;
 use crate::pe::PE;
 use crate::structure::{
     build_bitfields_state, state_get_u64, unpack_state, Structure, StructureWithBitfields,
 };
+
+/// Name of a relocation type, last pair wins like the original's
+/// two_way_dict (value 9 is IMAGE_REL_BASED_IA64_IMM64).
+pub fn relocation_type_name(reloc_type: u64) -> Option<&'static str> {
+    RELOCATION_TYPE_PAIRS
+        .iter()
+        .rev()
+        .find(|(_, value)| *value == reloc_type)
+        .map(|(name, _)| *name)
+}
+
+pub fn dump_relocations_info(pe: &PE, py: Python<'_>, dump: &mut crate::pe::Dump) -> PyResult<()> {
+    let relocs = {
+        let inner = pe.inner.lock().unwrap();
+        inner.extra.get("DIRECTORY_ENTRY_BASERELOC").cloned()
+    };
+    let Some(relocs) = relocs else {
+        return Ok(());
+    };
+    dump.add_header("Base relocations");
+    for base_reloc in relocs.bind(py).try_iter()? {
+        let base_reloc = base_reloc?;
+        let base_struct: Py<Structure> = base_reloc.getattr("struct")?.extract()?;
+        dump.add_lines(base_struct.bind(py).call_method0("dump")?.extract()?, 0);
+        let entries: Vec<Py<RelocationData>> = base_reloc.getattr("entries")?.extract()?;
+        for reloc in &entries {
+            let borrowed = reloc.bind(py).borrow();
+            let rva = borrowed.rva;
+            let reloc_type = borrowed.reloc_type;
+            match reloc_type.and_then(relocation_type_name) {
+                Some(name) => dump.add_line(format!("{rva:08X}h {}", &name[16..]), 4),
+                None => dump.add_line(
+                    format!("0x{rva:08X} 0x{:x}(Unknown)", reloc_type.unwrap_or(0)),
+                    4,
+                ),
+            }
+        }
+        dump.add_newline();
+    }
+    Ok(())
+}
+
+pub fn dump_relocations_dict(pe: &PE, py: Python<'_>, dict: &Bound<'_, PyDict>) -> PyResult<()> {
+    let relocs = {
+        let inner = pe.inner.lock().unwrap();
+        inner.extra.get("DIRECTORY_ENTRY_BASERELOC").cloned()
+    };
+    let Some(relocs) = relocs else {
+        return Ok(());
+    };
+    let list = PyList::empty(py);
+    for base_reloc in relocs.bind(py).try_iter()? {
+        let base_reloc = base_reloc?;
+        let base_list = PyList::empty(py);
+        let base_struct: Py<Structure> = base_reloc.getattr("struct")?.extract()?;
+        base_list.append(base_struct.bind(py).call_method0("dump_dict")?)?;
+        let entries: Vec<Py<RelocationData>> = base_reloc.getattr("entries")?.extract()?;
+        for reloc in &entries {
+            let borrowed = reloc.bind(py).borrow();
+            let reloc_dict = PyDict::new(py);
+            reloc_dict.set_item("RVA", borrowed.rva)?;
+            match borrowed.reloc_type.and_then(relocation_type_name) {
+                Some(name) => reloc_dict.set_item("Type", &name[16..])?,
+                None => reloc_dict.set_item("Type", borrowed.reloc_type.unwrap_or(0))?,
+            }
+            base_list.append(reloc_dict)?;
+        }
+        list.append(base_list)?;
+    }
+    dict.set_item("Base relocations", list)?;
+    Ok(())
+}
 
 pub static IMAGE_BASE_RELOCATION_FORMAT: (&str, &[&str]) = (
     "IMAGE_BASE_RELOCATION",
