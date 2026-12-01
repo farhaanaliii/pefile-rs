@@ -442,22 +442,27 @@ impl PE {
             inner.state.data_len()
         };
         if !fast_load {
-            let mut counts: HashMap<u8, usize> = HashMap::new();
+            let mut counts = [0usize; 256];
+            let mut order: Vec<u8> = Vec::new();
             {
                 let inner = self.inner.lock().unwrap();
                 let data = inner.state.data.read().unwrap();
                 for byte in data.iter() {
-                    *counts.entry(*byte).or_insert(0) += 1;
+                    if counts[*byte as usize] == 0 {
+                        order.push(*byte);
+                    }
+                    counts[*byte as usize] += 1;
                 }
             }
-            for (byte, byte_count) in &counts {
-                if (*byte == 0 && *byte_count as f64 / data_len as f64 > 0.5)
-                    || (*byte != 0 && *byte_count as f64 / data_len as f64 > 0.15)
+            for byte in &order {
+                let byte_count = counts[*byte as usize];
+                if (*byte == 0 && byte_count as f64 / data_len as f64 > 0.5)
+                    || (*byte != 0 && byte_count as f64 / data_len as f64 > 0.15)
                 {
                     let inner = self.inner.lock().unwrap();
                     inner.state.add_warning(format!(
                         "Byte {byte:#04x} makes up {:.4}% of the file's contents. This may indicate truncation / malformation.",
-                        100.0 * *byte_count as f64 / data_len as f64
+                        100.0 * byte_count as f64 / data_len as f64
                     ));
                 }
             }
