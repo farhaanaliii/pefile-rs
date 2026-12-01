@@ -283,6 +283,8 @@ pub struct PeInner {
     pub max_repeated_symbol: u64,
     pub max_repeated_import_addresses: u64,
     pub total_import_symbols: u64,
+    pub fast_load: bool,
+    pub export_parse_attempted: bool,
     pub last_used_section: Option<Py<SectionStructure>>,
     pub from_file: Option<bool>,
     pub structures_py: Vec<Py<PyAny>>,
@@ -307,6 +309,8 @@ impl PeInner {
             max_repeated_symbol: 120,
             max_repeated_import_addresses: 15,
             total_import_symbols: 0,
+            fast_load: false,
+            export_parse_attempted: false,
             last_used_section: None,
             from_file: None,
             structures_py: Vec::new(),
@@ -378,6 +382,10 @@ impl PE {
         fast_load: bool,
         max_offset: u64,
     ) -> PyResult<()> {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.fast_load = fast_load;
+        }
         let (file_data, fileno, from_file) = if let Some(fname) = name {
             let metadata = std::fs::metadata(&fname).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
@@ -1294,6 +1302,14 @@ impl PE {
         );
         for visit in visits {
             if let Some(call) = &visit.parse {
+                // The export directory is parsed lazily on first access, so
+                // that ExportData can hold a real reference to its owning
+                // PE. A construction-time full load (no Py<PE> yet) skips
+                // it; explicit full_load / parse_data_directories calls
+                // carry the PE object and parse it.
+                if visit.entry_name == "IMAGE_DIRECTORY_ENTRY_EXPORT" && pe_obj.is_none() {
+                    continue;
+                }
                 let value = if call.forwarded_only || call.dllnames_only {
                     self.parse_directory_entry(
                         py,
@@ -1438,8 +1454,21 @@ impl PE {
                     imports.into_pyobject(py)?.into_any().unbind(),
                 ))
             }
-            "IMAGE_DIRECTORY_ENTRY_EXPORT"
-            | "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
+            "IMAGE_DIRECTORY_ENTRY_EXPORT" => {
+                {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.export_parse_attempted = true;
+                }
+                let exports = self.parse_export_directory_impl(
+                    py,
+                    pe_obj.cloned(),
+                    rva as u64,
+                    size as u64,
+                    forwarded_only,
+                )?;
+                Ok(exports.map(|exports| exports.into_any()))
+            }
+            "IMAGE_DIRECTORY_ENTRY_EXCEPTION"
             | "IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG"
             | "IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT" => Ok(None),
             _ => Ok(None),
@@ -2496,6 +2525,7 @@ impl PE {
 
     pub fn dump_info_impl(&self, py: Python<'_>, encoding: &str) -> PyResult<String> {
         let _ = encoding;
+        crate::exports::ensure_export_directory_parsed(self, py, None)?;
         let mut dump = Dump::new();
         let warnings = {
             let inner = self.inner.lock().unwrap();
@@ -2657,6 +2687,7 @@ impl PE {
             }
         }
         crate::resources::dump_version_info(self, py, &mut dump)?;
+        crate::exports::dump_export_info(self, py, &mut dump)?;
         crate::imports::dump_import_info(self, py, &mut dump)?;
         crate::imports::dump_delay_import_info(self, py, &mut dump)?;
         crate::resources::dump_resource_directory_info(self, py, &mut dump)?;
@@ -2699,6 +2730,7 @@ impl PE {
     }
 
     pub fn dump_dict_impl(&self, py: Python<'_>) -> PyResult<PyObject> {
+        crate::exports::ensure_export_directory_parsed(self, py, None)?;
         let dict = PyDict::new(py);
         let warnings = {
             let inner = self.inner.lock().unwrap();
@@ -2851,6 +2883,7 @@ impl PE {
             }
         }
         crate::resources::dump_version_info_dict(self, py, &dict)?;
+        crate::exports::dump_export_dict(self, py, &dict)?;
         crate::imports::dump_import_dict(self, py, &dict)?;
         crate::imports::dump_delay_import_dict(self, py, &dict)?;
         crate::resources::dump_resource_directory_dict(self, py, &dict)?;
@@ -3052,6 +3085,9 @@ impl PE {
                 let value = *inner.state.section_alignment_warning.lock().unwrap();
                 Ok(PyBool::new(py, value).to_owned().into_any().unbind())
             }
+            "__IMAGE_EXPORT_DIRECTORY_format__" => {
+                Ok(crate::exports::export_format_py(py)?)
+            }
             "__IMAGE_TLS_DIRECTORY_format__" => Ok(crate::tls::tls_format_py(py, false)?),
             "__IMAGE_TLS_DIRECTORY64_format__" => Ok(crate::tls::tls_format_py(py, true)?),
             "__IMAGE_DEBUG_DIRECTORY_format__" => {
@@ -3164,13 +3200,20 @@ impl PE {
         self.inner.lock().unwrap().closed = true;
     }
 
-    fn get_warnings(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        let inner = self.inner.lock().unwrap();
+    fn get_warnings(slf: &Bound<'_, Self>, py: Python<'_>) -> PyResult<Vec<String>> {
+        let pe_obj: Py<PE> = slf.clone().unbind();
+        crate::exports::ensure_export_directory_parsed(&slf.borrow(), py, Some(pe_obj))?;
+        let borrowed = slf.borrow();
+        let inner = borrowed.inner.lock().unwrap();
         Ok(inner.state.warnings_clone())
     }
 
     fn show_warnings(&self, py: Python<'_>) -> PyResult<()> {
-        let warnings = self.get_warnings(py)?;
+        crate::exports::ensure_export_directory_parsed(self, py, None)?;
+        let warnings = {
+            let inner = self.inner.lock().unwrap();
+            inner.state.warnings_clone()
+        };
         let builtins = py.import("builtins")?;
         let print_fn = builtins.getattr("print")?;
         for warning in warnings {
@@ -3480,8 +3523,10 @@ impl PE {
     }
 
     #[pyo3(signature = (encoding="utf-8"))]
-    fn print_info(&self, py: Python<'_>, encoding: &str) -> PyResult<()> {
-        let text = self.dump_info_impl(py, encoding)?;
+    fn print_info(slf: &Bound<'_, Self>, py: Python<'_>, encoding: &str) -> PyResult<()> {
+        let pe_obj: Py<PE> = slf.clone().unbind();
+        crate::exports::ensure_export_directory_parsed(&slf.borrow(), py, Some(pe_obj))?;
+        let text = slf.borrow().dump_info_impl(py, encoding)?;
         let builtins = py.import("builtins")?;
         builtins.getattr("print")?.call1((text,))?;
         Ok(())
@@ -3489,17 +3534,21 @@ impl PE {
 
     #[pyo3(signature = (dump=None, encoding="ascii"))]
     fn dump_info(
-        &self,
+        slf: &Bound<'_, Self>,
         py: Python<'_>,
         dump: Option<Bound<'_, PyAny>>,
         encoding: &str,
     ) -> PyResult<String> {
         let _ = dump;
-        self.dump_info_impl(py, encoding)
+        let pe_obj: Py<PE> = slf.clone().unbind();
+        crate::exports::ensure_export_directory_parsed(&slf.borrow(), py, Some(pe_obj))?;
+        slf.borrow().dump_info_impl(py, encoding)
     }
 
-    fn dump_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        self.dump_dict_impl(py)
+    fn dump_dict(slf: &Bound<'_, Self>, py: Python<'_>) -> PyResult<PyObject> {
+        let pe_obj: Py<PE> = slf.clone().unbind();
+        crate::exports::ensure_export_directory_parsed(&slf.borrow(), py, Some(pe_obj))?;
+        slf.borrow().dump_dict_impl(py)
     }
 
     fn get_physical_by_rva(&self, py: Python<'_>, rva: u64) -> PyResult<Option<u64>> {

@@ -104,7 +104,7 @@ pub fn pe_format_error_message(py: Python<'_>, err: &PyErr) -> Option<String> {
     pe_format_error_value(py, err)
 }
 
-fn get_string_at_rva_rs(
+pub(crate) fn get_string_at_rva_rs(
     pe: &PE,
     py: Python<'_>,
     rva: u64,
