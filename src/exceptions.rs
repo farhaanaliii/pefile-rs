@@ -7,7 +7,8 @@ use pyo3::types::{PyBool, PyList};
 use crate::errors::{pe_format_error, py_err_str};
 use crate::pe::PE;
 use crate::structure::{
-    build_bitfields_state, dump_dict_state, dump_state, state_get_u64, Structure,
+    build_bitfields_state, dump_dict_state, dump_dict_state_extra, dump_state, dump_state_extra,
+    state_get_u64, Structure,
     StructureWithBitfields,
 };
 
@@ -666,7 +667,7 @@ impl UnwindInfo {
                 opt_name.to_string(),
                 value.into_pyobject(py)?.into_any().unbind(),
             );
-            state.field_offsets.insert(opt_name.to_string(), full_size - 4);
+            state.field_offsets_extra.insert(opt_name.to_string(), full_size - 4);
         }
         slf.borrow_mut().unwind_codes = codes;
         slf.borrow_mut().finished_unpacking = true;
@@ -683,14 +684,8 @@ impl UnwindInfo {
         if let Some(opt_name) = &opt_name {
             let borrowed = base.bind(py).borrow();
             let mut state = borrowed.state.lock().unwrap();
-            state.field_offsets.insert(opt_name.clone(), full_size - 4);
-            if let Some(keys_ext) = &mut state.keys_ext {
-                keys_ext.push(vec![opt_name.clone()]);
-            }
-            lines = dump_state(py, &state, 0)?;
-            if let Some(keys_ext) = &mut state.keys_ext {
-                keys_ext.pop();
-            }
+            state.field_offsets_extra.insert(opt_name.clone(), full_size - 4);
+            lines = dump_state_extra(py, &state, 0, Some(opt_name))?;
         } else {
             let borrowed = base.bind(py).borrow();
             let state = borrowed.state.lock().unwrap();
@@ -722,15 +717,8 @@ impl UnwindInfo {
         if let Some(opt_name) = &opt_name {
             let borrowed = base.bind(py).borrow();
             let mut state = borrowed.state.lock().unwrap();
-            state.field_offsets.insert(opt_name.clone(), full_size - 4);
-            if let Some(keys_ext) = &mut state.keys_ext {
-                keys_ext.push(vec![opt_name.clone()]);
-            }
-            let dict = dump_dict_state(py, &state)?;
-            if let Some(keys_ext) = &mut state.keys_ext {
-                keys_ext.pop();
-            }
-            Ok(dict)
+            state.field_offsets_extra.insert(opt_name.clone(), full_size - 4);
+            dump_dict_state_extra(py, &state, Some(opt_name))
         } else {
             let borrowed = base.bind(py).borrow();
             let state = borrowed.state.lock().unwrap();

@@ -775,7 +775,7 @@ impl PE {
             let state_bound_16 = opt.bind(py);
             let state_ref_17 = state_bound_16.borrow();
             let state = state_ref_17.state.lock().unwrap();
-            state.format_length as u64
+            state.format_length() as u64
         };
         let mut data_directory_offset = optional_header_offset + optional_header_size;
         {

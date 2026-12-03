@@ -464,7 +464,7 @@ impl PE {
         };
 
         let entry_size =
-            build_bitfields_state(format.0.clone(), &format.1, None)?.format_length;
+            build_bitfields_state(format.0.clone(), &format.1, None)?.format_length();
         let mut entries: Vec<Py<RelocationData>> = Vec::new();
         let mut seen: HashSet<u64> = HashSet::new();
 

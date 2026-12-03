@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use digest::Digest as _;
 use pyo3::exceptions::{PyAttributeError, PyKeyError, PyTypeError, PyValueError};
@@ -28,35 +28,46 @@ pub struct SlotInfo {
 
 pub struct StructureState {
     pub name: String,
-    pub format_str: String,
-    pub field_offsets: HashMap<String, usize>,
-    pub keys: Vec<Vec<String>>,
-    pub slots: Vec<SlotInfo>,
-    pub format_length: usize,
+    pub parsed: Arc<ParsedFormat>,
+    pub field_offsets_extra: HashMap<String, usize>,
     pub file_offset: Option<u64>,
     pub all_zeroes: bool,
     pub values: HashMap<String, PyObject>,
     pub unpacked: Vec<PyObject>,
-    pub compound: HashMap<usize, (char, Vec<(String, u32)>)>,
-    pub keys_ext: Option<Vec<Vec<String>>>,
+    pub compound: Arc<HashMap<usize, (char, Vec<(String, u32)>)>>,
+    pub keys_ext: Option<Arc<Vec<Vec<String>>>>,
 }
 
 impl StructureState {
     pub fn new_empty(name: String) -> Self {
         Self {
             name,
-            format_str: "<".to_string(),
-            field_offsets: HashMap::new(),
-            keys: Vec::new(),
-            slots: Vec::new(),
-            format_length: 0,
+            parsed: Arc::new(ParsedFormat {
+                format_str: "<".to_string(),
+                field_offsets: HashMap::new(),
+                keys: Vec::new(),
+                slots: Vec::new(),
+                format_length: 0,
+            }),
+            field_offsets_extra: HashMap::new(),
             file_offset: None,
             all_zeroes: false,
             values: HashMap::new(),
             unpacked: Vec::new(),
-            compound: HashMap::new(),
+            compound: Arc::new(HashMap::new()),
             keys_ext: None,
         }
+    }
+
+    pub fn format_length(&self) -> usize {
+        self.parsed.format_length
+    }
+
+    pub fn field_offset(&self, name: &str) -> Option<usize> {
+        self.field_offsets_extra
+            .get(name)
+            .copied()
+            .or_else(|| self.parsed.field_offsets.get(name).copied())
     }
 }
 
@@ -243,6 +254,20 @@ pub fn parse_format(fields: &[String]) -> PyResult<ParsedFormat> {
     })
 }
 
+pub fn parse_format_cached(fields: &[String]) -> PyResult<Arc<ParsedFormat>> {
+    static CACHE: OnceLock<RwLock<HashMap<Vec<String>, Arc<ParsedFormat>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(parsed) = cache.read().unwrap().get(fields) {
+        return Ok(Arc::clone(parsed));
+    }
+    let parsed = Arc::new(parse_format(fields)?);
+    cache
+        .write()
+        .unwrap()
+        .insert(fields.to_vec(), Arc::clone(&parsed));
+    Ok(parsed)
+}
+
 pub fn calcsize(format_str: &str) -> usize {
     let mut size = 0usize;
     let mut digits = String::new();
@@ -272,7 +297,7 @@ pub fn calcsize(format_str: &str) -> usize {
     size
 }
 
-pub fn parse_bitfields_format(fields: &[String]) -> PyResult<(ParsedFormat, HashMap<usize, (char, Vec<(String, u32)>)>, Vec<Vec<String>>)> {
+pub fn parse_bitfields_format(fields: &[String]) -> PyResult<(Arc<ParsedFormat>, Arc<HashMap<usize, (char, Vec<(String, u32)>)>>, Arc<Vec<Vec<String>>>)> {
     let mut old_fmt: Vec<String> = Vec::new();
     let mut comp_fields: HashMap<usize, (char, Vec<(String, u32)>)> = HashMap::new();
     let mut acc_name = String::from("~");
@@ -338,7 +363,7 @@ pub fn parse_bitfields_format(fields: &[String]) -> PyResult<(ParsedFormat, Hash
         &mut acc_type,
         &mut acc_subfields,
     );
-    let parsed = parse_format(&old_fmt)?;
+    let parsed = parse_format_cached(&old_fmt)?;
     let mut extended_keys: Vec<Vec<String>> = Vec::new();
     for (idx, val) in parsed.keys.iter().enumerate() {
         if let Some((_, subfields)) = comp_fields.get(&idx) {
@@ -349,7 +374,35 @@ pub fn parse_bitfields_format(fields: &[String]) -> PyResult<(ParsedFormat, Hash
             extended_keys.push(val.clone());
         }
     }
-    Ok((parsed, comp_fields, extended_keys))
+    Ok((parsed, Arc::new(comp_fields), Arc::new(extended_keys)))
+}
+
+pub fn parse_bitfields_cached(
+    fields: &[String],
+) -> PyResult<(
+    Arc<ParsedFormat>,
+    Arc<HashMap<usize, (char, Vec<(String, u32)>)>>,
+    Arc<Vec<Vec<String>>>,
+)> {
+    static CACHE: OnceLock<
+        RwLock<
+            HashMap<
+                Vec<String>,
+                (
+                    Arc<ParsedFormat>,
+                    Arc<HashMap<usize, (char, Vec<(String, u32)>)>>,
+                    Arc<Vec<Vec<String>>>,
+                ),
+            >,
+        >,
+    > = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(cached) = cache.read().unwrap().get(fields) {
+        return Ok(cached.clone());
+    }
+    let parsed = parse_bitfields_format(fields)?;
+    cache.write().unwrap().insert(fields.to_vec(), parsed.clone());
+    Ok(parsed)
 }
 
 pub fn state_get_u64(py: Python<'_>, state: &StructureState, name: &str) -> PyResult<u64> {
@@ -439,12 +492,12 @@ pub fn pack_slot(py: Python<'_>, slot: &SlotInfo, value: &Bound<'_, PyAny>) -> P
 }
 
 pub fn unpack_state(py: Python<'_>, state: &mut StructureState, data: &[u8]) -> PyResult<()> {
-    let data = if data.len() > state.format_length {
-        &data[..state.format_length]
+    let data = if data.len() > state.format_length() {
+        &data[..state.format_length()]
     } else {
         data
     };
-    if data.len() < state.format_length {
+    if data.len() < state.format_length() {
         return Err(pe_format_error(
             "Data length less than expected header length.",
         ));
@@ -453,8 +506,8 @@ pub fn unpack_state(py: Python<'_>, state: &mut StructureState, data: &[u8]) -> 
         state.all_zeroes = true;
     }
     let mut offset = 0usize;
-    let mut unpacked: Vec<PyObject> = Vec::with_capacity(state.slots.len());
-    for (idx, slot) in state.slots.iter().enumerate() {
+    let mut unpacked: Vec<PyObject> = Vec::with_capacity(state.parsed.slots.len());
+    for (idx, slot) in state.parsed.slots.iter().enumerate() {
         let chunk = &data[offset..offset + slot.size];
         offset += slot.size;
         let value = unpack_slot(py, slot, chunk)?;
@@ -476,7 +529,7 @@ pub fn unpack_state(py: Python<'_>, state: &mut StructureState, data: &[u8]) -> 
                 bit_offset += bit_count;
             }
         } else {
-            for key in &state.keys[idx] {
+            for key in &state.parsed.keys[idx] {
                 state.values.insert(key.clone(), value.clone_ref(py));
             }
         }
@@ -502,21 +555,21 @@ pub fn pack_state(py: Python<'_>, state: &mut StructureState) -> PyResult<Vec<u8
                 acc |= field_val << bit_offset;
                 bit_offset += bit_count;
             }
-            let compound_key = state.keys[idx][0].clone();
+            let compound_key = state.parsed.keys[idx][0].clone();
             state.values.insert(
                 compound_key,
                 acc.into_pyobject(py)?.into_any().unbind(),
             );
         }
     }
-    let mut out: Vec<u8> = Vec::with_capacity(state.format_length);
-    for (idx, slot) in state.slots.iter().enumerate() {
+    let mut out: Vec<u8> = Vec::with_capacity(state.format_length());
+    for (idx, slot) in state.parsed.slots.iter().enumerate() {
         let mut new_val: Option<PyObject> = None;
-        for key in &state.keys[idx] {
+        for key in &state.parsed.keys[idx] {
             let current = state
                 .values
                 .get(key)
-                .ok_or_else(|| PyAttributeError::new_err(key.clone()))?;
+                .ok_or_else(|| PyAttributeError::new_err(key.to_string()))?;
             let changed = match state.unpacked.get(idx) {
                 Some(original) => !current.bind(py).eq(original.bind(py))?,
                 None => false,
@@ -584,19 +637,27 @@ pub fn is_printable_char(byte: u8) -> bool {
     matches!(byte, 0x09..=0x0d | 0x20..=0x7e)
 }
 
-pub fn dump_state(py: Python<'_>, state: &StructureState, _indentation: usize) -> PyResult<Vec<String>> {
+pub fn dump_state(py: Python<'_>, state: &StructureState, indentation: usize) -> PyResult<Vec<String>> {
+    dump_state_extra(py, state, indentation, None)
+}
+
+pub fn dump_state_extra<'a>(py: Python<'_>, state: &'a StructureState, _indentation: usize, extra_key: Option<&'a str>) -> PyResult<Vec<String>> {
     let file_offset = state.file_offset.ok_or_else(|| {
         PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
     })?;
     let mut dump = vec![format!("[{}]", state.name)];
-    let keys = state.keys_ext.as_ref().unwrap_or(&state.keys);
-    for key_group in keys {
-        for key in key_group {
+    let keys: &Vec<Vec<String>> = match &state.keys_ext { Some(keys_ext) => keys_ext, None => &state.parsed.keys };
+    let mut flat_keys: Vec<&str> = keys.iter().flatten().map(|key| key.as_str()).collect();
+    if let Some(extra_key) = extra_key {
+        flat_keys.push(extra_key);
+    }
+    for key in flat_keys {
+        {
             let val = state
                 .values
                 .get(key)
-                .ok_or_else(|| PyAttributeError::new_err(key.clone()))?;
-            let field_offset = state.field_offsets[key];
+                .ok_or_else(|| PyAttributeError::new_err(key.to_string()))?;
+            let field_offset = state.field_offset(key).unwrap();
             let val_str = if let Ok(int_val) = val.bind(py).extract::<u64>() {
                 let mut text = if key.starts_with("Signature_") {
                     format!("{int_val:<8X}")
@@ -649,19 +710,27 @@ pub fn dump_state(py: Python<'_>, state: &StructureState, _indentation: usize) -
 }
 
 pub fn dump_dict_state(py: Python<'_>, state: &StructureState) -> PyResult<PyObject> {
+    dump_dict_state_extra(py, state, None)
+}
+
+pub fn dump_dict_state_extra<'a>(py: Python<'_>, state: &'a StructureState, extra_key: Option<&'a str>) -> PyResult<PyObject> {
     let file_offset = state.file_offset.ok_or_else(|| {
         PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
     })?;
     let dict = PyDict::new(py);
     dict.set_item("Structure", state.name.clone())?;
-    let keys = state.keys_ext.as_ref().unwrap_or(&state.keys);
-    for key_group in keys {
-        for key in key_group {
+    let keys: &Vec<Vec<String>> = match &state.keys_ext { Some(keys_ext) => keys_ext, None => &state.parsed.keys };
+    let mut flat_keys: Vec<&str> = keys.iter().flatten().map(|key| key.as_str()).collect();
+    if let Some(extra_key) = extra_key {
+        flat_keys.push(extra_key);
+    }
+    for key in flat_keys {
+        {
             let val = state
                 .values
                 .get(key)
-                .ok_or_else(|| PyAttributeError::new_err(key.clone()))?;
-            let field_offset = state.field_offsets[key];
+                .ok_or_else(|| PyAttributeError::new_err(key.to_string()))?;
+            let field_offset = state.field_offset(key).unwrap();
             let value_obj: PyObject = if let Ok(int_val) = val.bind(py).extract::<u64>() {
                 if key == "TimeDateStamp" || key == "dwTimeStamp" {
                     let text = match gmtime_asctime(int_val) {
@@ -696,33 +765,23 @@ pub fn dump_dict_state(py: Python<'_>, state: &StructureState) -> PyResult<PyObj
 }
 
 pub fn build_state(py: Python<'_>, name: String, fields: &[String], file_offset: Option<u64>) -> PyResult<StructureState> {
-    let parsed = parse_format(fields)?;
     let mut state = StructureState::new_empty(name);
-    state.format_str = parsed.format_str;
-    state.field_offsets = parsed.field_offsets;
-    state.keys = parsed.keys;
-    state.slots = parsed.slots;
-    state.format_length = parsed.format_length;
+    state.parsed = parse_format_cached(fields)?;
     state.file_offset = file_offset;
     let _ = py;
     Ok(state)
 }
 
 pub fn build_bitfields_state(name: String, fields: &[String], file_offset: Option<u64>) -> PyResult<StructureState> {
-    let (parsed, compound, keys_ext) = parse_bitfields_format(fields)?;
+    let (parsed, compound, keys_ext) = parse_bitfields_cached(fields)?;
     let mut state = StructureState::new_empty(name);
-    state.format_str = parsed.format_str;
-    state.field_offsets = parsed.field_offsets;
-    for (idx, (tp, subfields)) in &compound {
+    for (idx, (_, subfields)) in compound.iter() {
         for (sub_name, _) in subfields {
-            let offset = state.field_offsets[&parsed.keys[*idx][0]];
-            state.field_offsets.insert(sub_name.clone(), offset);
+            let offset = parsed.field_offsets[&parsed.keys[*idx][0]];
+            state.field_offsets_extra.insert(sub_name.clone(), offset);
         }
-        let _ = tp;
     }
-    state.keys = parsed.keys;
-    state.slots = parsed.slots;
-    state.format_length = parsed.format_length;
+    state.parsed = parsed;
     state.file_offset = file_offset;
     state.compound = compound;
     state.keys_ext = Some(keys_ext);
@@ -793,7 +852,7 @@ impl Structure {
     }
 
     fn __get_format__(&self) -> String {
-        self.state.lock().unwrap().format_str.clone()
+        self.state.lock().unwrap().parsed.format_str.clone()
     }
 
     fn get_field_absolute_offset(&self, field_name: &str) -> PyResult<u64> {
@@ -801,9 +860,8 @@ impl Structure {
         let file_offset = state.file_offset.ok_or_else(|| {
             PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
         })?;
-        let offset = *state
-            .field_offsets
-            .get(field_name)
+        let offset = state
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
@@ -811,9 +869,7 @@ impl Structure {
     fn get_field_relative_offset(&self, field_name: &str) -> PyResult<usize> {
         let state = self.state.lock().unwrap();
         state
-            .field_offsets
-            .get(field_name)
-            .copied()
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
@@ -830,7 +886,7 @@ impl Structure {
     }
 
     fn sizeof(&self) -> usize {
-        self.state.lock().unwrap().format_length
+        self.state.lock().unwrap().format_length()
     }
 
     fn __unpack__(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
@@ -898,7 +954,7 @@ impl StructureWithBitfields {
     }
 
     pub fn sizeof_rust(&self) -> usize {
-        self.state.lock().unwrap().format_length
+        self.state.lock().unwrap().format_length()
     }
 }
 
@@ -943,7 +999,7 @@ impl StructureWithBitfields {
     }
 
     fn __get_format__(&self) -> String {
-        self.state.lock().unwrap().format_str.clone()
+        self.state.lock().unwrap().parsed.format_str.clone()
     }
 
     fn get_field_absolute_offset(&self, field_name: &str) -> PyResult<u64> {
@@ -951,9 +1007,8 @@ impl StructureWithBitfields {
         let file_offset = state.file_offset.ok_or_else(|| {
             PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
         })?;
-        let offset = *state
-            .field_offsets
-            .get(field_name)
+        let offset = state
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
@@ -961,9 +1016,7 @@ impl StructureWithBitfields {
     fn get_field_relative_offset(&self, field_name: &str) -> PyResult<usize> {
         let state = self.state.lock().unwrap();
         state
-            .field_offsets
-            .get(field_name)
-            .copied()
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
@@ -980,7 +1033,7 @@ impl StructureWithBitfields {
     }
 
     fn sizeof(&self) -> usize {
-        self.state.lock().unwrap().format_length
+        self.state.lock().unwrap().format_length()
     }
 
     fn __unpack__(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
@@ -1278,7 +1331,7 @@ impl SectionStructure {
     }
 
     fn __get_format__(&self) -> String {
-        self.state.lock().unwrap().format_str.clone()
+        self.state.lock().unwrap().parsed.format_str.clone()
     }
 
     fn get_field_absolute_offset(&self, field_name: &str) -> PyResult<u64> {
@@ -1286,9 +1339,8 @@ impl SectionStructure {
         let file_offset = state.file_offset.ok_or_else(|| {
             PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
         })?;
-        let offset = *state
-            .field_offsets
-            .get(field_name)
+        let offset = state
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))?;
         Ok(file_offset + offset as u64)
     }
@@ -1296,9 +1348,7 @@ impl SectionStructure {
     fn get_field_relative_offset(&self, field_name: &str) -> PyResult<usize> {
         let state = self.state.lock().unwrap();
         state
-            .field_offsets
-            .get(field_name)
-            .copied()
+            .field_offset(field_name)
             .ok_or_else(|| PyKeyError::new_err(field_name.to_string()))
     }
 
@@ -1315,7 +1365,7 @@ impl SectionStructure {
     }
 
     fn sizeof(&self) -> usize {
-        self.state.lock().unwrap().format_length
+        self.state.lock().unwrap().format_length()
     }
 
     fn __unpack__(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
