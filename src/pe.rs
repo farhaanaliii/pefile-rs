@@ -16,6 +16,7 @@ use crate::directories::{
 use crate::errors::{
     failed_to_process_directory_warning_for_error, is_pe_format_error, pe_format_error,
 };
+use crate::helpers::extract_bytes;
 use crate::relocations::{BaseRelocationData, RelocationData};
 use crate::structure::{
     build_state, pack_state, state_get_u64, unpack_state, PeState, SectionStructure,
@@ -1695,7 +1696,7 @@ impl PE {
                     (rva, length),
                     None,
                 )?;
-                result.extract::<Vec<u8>>()
+                extract_bytes(&result)
             }
             None => {
                 let (header, data) = {
@@ -3029,7 +3030,7 @@ impl PE {
             None => None,
         };
         let data_bytes: Option<Vec<u8>> = match data {
-            Some(data) => Some(data.extract::<Vec<u8>>()?),
+            Some(data) => Some(extract_bytes(&data)?),
             None => None,
         };
         let pe = Self {

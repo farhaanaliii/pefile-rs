@@ -15,6 +15,18 @@ const ALLOWED_FUNCTION_NAME: &[u8] =
 const FUNCTION_NAME_EXTRA: &[u8] = b"$%&().:<>?@[]_";
 const FUNCTION_NAME_EXTRA_RELAXED: &[u8] = b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
+pub(crate) fn extract_bytes(obj: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    if let Ok(bytes) = obj.downcast::<PyBytes>() {
+        return Ok(bytes.as_bytes().to_vec());
+    }
+
+    if let Ok(bytearray) = obj.downcast::<PyByteArray>() {
+        return Ok(bytearray.to_vec());
+    }
+
+    obj.extract::<Vec<u8>>()
+}
+
 fn struct_sizeof(t: &str) -> PyResult<i64> {
     match t {
         "x" | "c" | "b" | "B" | "s" => Ok(1),
