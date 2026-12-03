@@ -1170,6 +1170,23 @@ impl SectionStructure {
         let size_of_raw_data = self.get_u64_field(py, "SizeOfRawData")?.unwrap_or(0);
         Ok(adj <= offset && offset < adj + size_of_raw_data)
     }
+
+    pub(crate) fn get_data_rust(
+        &self,
+        py: Python<'_>,
+        start: Option<i64>,
+        length: Option<i64>,
+    ) -> PyResult<Vec<u8>> {
+        self.get_data(py, start, length, false)
+    }
+
+    pub(crate) fn get_offset_from_rva_rust(&self, py: Python<'_>, rva: i64) -> PyResult<i64> {
+        self.get_offset_from_rva(py, rva)
+    }
+
+    pub(crate) fn get_rva_from_offset_rust(&self, py: Python<'_>, offset: i64) -> PyResult<i64> {
+        self.get_rva_from_offset(py, offset)
+    }
 }
 
 #[pymethods]

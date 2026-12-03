@@ -1030,8 +1030,18 @@ impl PE {
         let mut rt_funcs: Vec<Py<ExceptionsDirEntryData>> = Vec::new();
         let mut rva2infos: HashMap<u64, Py<UnwindInfo>> = HashMap::new();
         let mut abort = false;
-        for _ in 0..(size / rf_size) {
-            let chunk = self.get_data_impl(py, cur_rva, Some(rf_size))?;
+        let dir_data = if size >= rf_size {
+            self.get_data_impl(py, rva, Some(size))?
+        } else {
+            Vec::new()
+        };
+        for index in 0..(size / rf_size) {
+            let start = index as usize * rf_size as usize;
+            let chunk = if start + rf_size as usize <= dir_data.len() {
+                dir_data[start..start + rf_size as usize].to_vec()
+            } else {
+                self.get_data_impl(py, cur_rva, Some(rf_size))?
+            };
             let file_offset = self.get_offset_from_rva_impl(py, cur_rva)?;
             let rf = match self.unpack_data(py, RUNTIME_FUNCTION_FORMAT, &chunk, file_offset)? {
                 Some(rf) => rf,
@@ -1049,16 +1059,14 @@ impl PE {
                     ui = Some(new_ui);
                 }
                 let ui_py = ui.clone().unwrap();
-                for _ in 0..2 {
-                    let size_now = ui_py.bind(py).borrow().full_size as u64;
-                    let data = self.get_data_impl(py, unwind_data, Some(size_now))?;
-                    let warning = ui_py.bind(py).call_method1("unpack_in_stages", (data,))?;
-                    let warning: Option<String> = warning.extract()?;
+                if !ui_py.bind(py).borrow().finished_unpacking {
+                    let data = self.get_data_impl(py, unwind_data, Some(520))?;
+                    let warning =
+                        UnwindInfo::unpack_in_stages(&ui_py.bind(py), py, data)?;
                     if let Some(warning) = warning {
                         let inner = self.inner.lock().unwrap();
                         inner.state.add_warning(warning);
                         abort = true;
-                        break;
                     }
                 }
                 if abort {

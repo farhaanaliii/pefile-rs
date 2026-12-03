@@ -1634,10 +1634,7 @@ impl PE {
         {
             let inner = self.inner.lock().unwrap();
             if let Some(last) = &inner.last_used_section {
-                let contains = last
-                    .bind(py)
-                    .call_method1("contains_rva", (rva,))?
-                    .extract::<bool>()?;
+                let contains = last.bind(py).borrow().contains_rva_inner(py, rva)?;
                 if contains {
                     return Ok(Some(last.clone_ref(py)));
                 }
@@ -1648,10 +1645,7 @@ impl PE {
             inner.sections.clone()
         };
         for section in sections {
-            let contains = section
-                .bind(py)
-                .call_method1("contains_rva", (rva,))?
-                .extract::<bool>()?;
+            let contains = section.bind(py).borrow().contains_rva_inner(py, rva)?;
             if contains {
                 let mut inner = self.inner.lock().unwrap();
                 inner.last_used_section = Some(section.clone_ref(py));
@@ -1671,10 +1665,7 @@ impl PE {
             inner.sections.clone()
         };
         for section in sections {
-            let contains = section
-                .bind(py)
-                .call_method1("contains_offset", (offset,))?
-                .extract::<bool>()?;
+            let contains = section.bind(py).borrow().contains_offset_inner(py, offset)?;
             if contains {
                 return Ok(Some(section));
             }
@@ -1691,12 +1682,11 @@ impl PE {
         let section = self.get_section_by_rva_impl(py, rva)?;
         match section {
             Some(section) => {
-                let result = section.bind(py).call_method(
-                    "get_data",
-                    (rva, length),
-                    None,
-                )?;
-                extract_bytes(&result)
+                section.bind(py).borrow().get_data_rust(
+                    py,
+                    Some(rva as i64),
+                    length.map(|len| len as i64),
+                )
             }
             None => {
                 let (header, data) = {
@@ -1730,8 +1720,9 @@ impl PE {
             Some(section) => {
                 let result = section
                     .bind(py)
-                    .call_method1("get_rva_from_offset", (offset as i64,))?;
-                Ok(Some(result.extract::<i64>()? as u64))
+                    .borrow()
+                    .get_rva_from_offset_rust(py, offset as i64)?;
+                Ok(Some(result as u64))
             }
             None => {
                 let sections = {
@@ -1767,8 +1758,9 @@ impl PE {
             Some(section) => {
                 let result = section
                     .bind(py)
-                    .call_method1("get_offset_from_rva", (rva as i64,))?;
-                Ok(result.extract::<i64>()? as u64)
+                    .borrow()
+                    .get_offset_from_rva_rust(py, rva as i64)?;
+                Ok(result as u64)
             }
             None => {
                 let data_len = {
