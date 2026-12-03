@@ -8,6 +8,7 @@ use pyo3::types::{PyBool, PyDict, PyList};
 
 use crate::constants::SECTION_CHARACTERISTICS_PAIRS;
 use crate::errors::pe_format_error;
+use crate::helpers::extract_bytes;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SlotKind {
@@ -642,69 +643,71 @@ pub fn dump_state(py: Python<'_>, state: &StructureState, indentation: usize) ->
 }
 
 pub fn dump_state_extra<'a>(py: Python<'_>, state: &'a StructureState, _indentation: usize, extra_key: Option<&'a str>) -> PyResult<Vec<String>> {
+    use std::fmt::Write as _;
     let file_offset = state.file_offset.ok_or_else(|| {
         PyTypeError::new_err("unsupported operand type(s) for +: 'NoneType' and 'int'")
     })?;
-    let mut dump = vec![format!("[{}]", state.name)];
     let keys: &Vec<Vec<String>> = match &state.keys_ext { Some(keys_ext) => keys_ext, None => &state.parsed.keys };
+    let mut dump = Vec::with_capacity(keys.iter().map(|group| group.len()).sum::<usize>() + 2);
+    dump.push(format!("[{}]", state.name));
     let mut flat_keys: Vec<&str> = keys.iter().flatten().map(|key| key.as_str()).collect();
     if let Some(extra_key) = extra_key {
         flat_keys.push(extra_key);
     }
     for key in flat_keys {
-        {
-            let val = state
-                .values
-                .get(key)
-                .ok_or_else(|| PyAttributeError::new_err(key.to_string()))?;
-            let field_offset = state.field_offset(key).unwrap();
-            let val_str = if let Ok(int_val) = val.bind(py).extract::<u64>() {
-                let mut text = if key.starts_with("Signature_") {
-                    format!("{int_val:<8X}")
-                } else {
-                    format!("0x{int_val:<8X}")
-                };
-                if key == "TimeDateStamp" || key == "dwTimeStamp" {
-                    match gmtime_asctime(int_val) {
-                        Some(asctime) => text.push_str(&format!(" [{asctime} UTC]")),
-                        None => text.push_str(" [INVALID TIME]"),
-                    }
+        let val = state
+            .values
+            .get(key)
+            .ok_or_else(|| PyAttributeError::new_err(key.to_string()))?;
+        let field_offset = state.field_offset(key).unwrap();
+        let mut line = String::with_capacity(72);
+        write!(
+            line,
+            "0x{:<8X} 0x{:<3X} {key}:",
+            field_offset as u64 + file_offset,
+            field_offset
+        )
+        .unwrap();
+        for _ in 0..30usize.saturating_sub(key.len() + 1) + 1 {
+            line.push(' ');
+        }
+        if let Ok(int_val) = val.bind(py).extract::<u64>() {
+            if key.starts_with("Signature_") {
+                write!(line, "{int_val:<8X}").unwrap();
+            } else {
+                write!(line, "0x{int_val:<8X}").unwrap();
+            }
+            if key == "TimeDateStamp" || key == "dwTimeStamp" {
+                match gmtime_asctime(int_val) {
+                    Some(asctime) => write!(line, " [{asctime} UTC]").unwrap(),
+                    None => line.push_str(" [INVALID TIME]"),
                 }
-                text
-            } else if let Ok(bytes_val) = val.bind(py).extract::<Vec<u8>>() {
-                let trimmed: Vec<u8> = {
-                    let mut end = bytes_val.len();
-                    while end > 0 && bytes_val[end - 1] == 0 {
-                        end -= 1;
-                    }
-                    bytes_val[..end].to_vec()
-                };
-                if key.starts_with("Signature") {
-                    trimmed.iter().map(|b| format!("{b:02X}")).collect()
-                } else {
-                    let mut text = String::new();
-                    for byte in &trimmed {
-                        if is_printable_byte(*byte) {
-                            text.push(*byte as char);
-                        } else {
-                            text.push_str(&format!("\\x{byte:02x}"));
-                        }
-                    }
-                    text
+            }
+        } else if let Ok(bytes_val) = extract_bytes(val.bind(py)) {
+            let mut end = bytes_val.len();
+            while end > 0 && bytes_val[end - 1] == 0 {
+                end -= 1;
+            }
+            let trimmed = &bytes_val[..end];
+            if key.starts_with("Signature") {
+                for byte in trimmed {
+                    write!(line, "{byte:02X}").unwrap();
                 }
             } else {
-                return Err(PyTypeError::new_err(format!(
-                    "cannot dump field {key} of unsupported type"
-                )));
-            };
-            dump.push(format!(
-                "0x{:<8X} 0x{:<3X} {:<30} {}",
-                field_offset as u64 + file_offset,
-                field_offset,
-                format!("{key}:"),
-                val_str
-            ));
+                for byte in trimmed {
+                    if is_printable_byte(*byte) {
+                        line.push(*byte as char);
+                    } else {
+                        write!(line, "\\x{byte:02x}").unwrap();
+                    }
+                }
+            }
+        } else {
+            return Err(PyTypeError::new_err(format!(
+                "cannot dump field {key} of unsupported type"
+            )));
         }
+        dump.push(line);
     }
     Ok(dump)
 }
@@ -741,7 +744,7 @@ pub fn dump_dict_state_extra<'a>(py: Python<'_>, state: &'a StructureState, extr
                 } else {
                     val.clone_ref(py)
                 }
-            } else if let Ok(bytes_val) = val.bind(py).extract::<Vec<u8>>() {
+            } else if let Ok(bytes_val) = extract_bytes(val.bind(py)) {
                 let mut text = String::new();
                 for byte in &bytes_val {
                     if is_printable_char(*byte) {
@@ -807,6 +810,11 @@ impl Structure {
 
     pub fn wrap(py: Python<'_>, state: StructureState) -> PyResult<Py<Structure>> {
         Py::new(py, Self::from_state(state))
+    }
+
+    pub(crate) fn dump_rust(&self, py: Python<'_>, indentation: usize) -> PyResult<Vec<String>> {
+        let state = self.state.lock().unwrap();
+        dump_state(py, &state, indentation)
     }
 }
 

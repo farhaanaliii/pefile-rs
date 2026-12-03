@@ -972,11 +972,26 @@ pub fn dump_exceptions_info(
     dump.add_header("Unwind data for exception handling");
     for entry in exceptions.bind(py).try_iter()? {
         let entry = entry?;
-        let entry_struct: Py<Structure> = entry.getattr("struct")?.extract()?;
-        dump.add_lines(entry_struct.bind(py).call_method0("dump")?.extract()?, 0);
-        let unwindinfo = entry.getattr("unwindinfo")?;
-        if !unwindinfo.is_none() {
-            dump.add_lines(unwindinfo.call_method0("dump")?.extract()?, 4);
+        if let Ok(entry_data) = entry.extract::<Py<ExceptionsDirEntryData>>() {
+            let (entry_struct, unwindinfo) = {
+                let borrowed = entry_data.bind(py);
+                let borrowed = borrowed.borrow();
+                (
+                    borrowed.struct_obj.clone_ref(py),
+                    borrowed.unwindinfo.as_ref().map(|ui| ui.clone_ref(py)),
+                )
+            };
+            dump.add_lines(entry_struct.bind(py).borrow().dump_rust(py, 0)?, 0);
+            if let Some(unwindinfo) = unwindinfo {
+                dump.add_lines(UnwindInfo::dump(&unwindinfo.bind(py), py, 0)?, 4);
+            }
+        } else {
+            let entry_struct: Py<Structure> = entry.getattr("struct")?.extract()?;
+            dump.add_lines(entry_struct.bind(py).call_method0("dump")?.extract()?, 0);
+            let unwindinfo = entry.getattr("unwindinfo")?;
+            if !unwindinfo.is_none() {
+                dump.add_lines(unwindinfo.call_method0("dump")?.extract()?, 4);
+            }
         }
     }
     Ok(())

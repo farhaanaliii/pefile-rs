@@ -235,12 +235,14 @@ pub fn set_flags_on_section(
 }
 
 pub struct Dump {
-    pub text: Vec<String>,
+    pub text: String,
 }
 
 impl Dump {
     pub fn new() -> Self {
-        Self { text: Vec::new() }
+        Self {
+            text: String::with_capacity(64 * 1024),
+        }
     }
 
     pub fn add_lines(&mut self, lines: Vec<String>, indent: usize) {
@@ -250,23 +252,34 @@ impl Dump {
     }
 
     pub fn add_line(&mut self, txt: String, indent: usize) {
-        self.add(format!("{txt}\n"), indent);
+        self.add_indent(indent);
+        self.text.push_str(&txt);
+        self.text.push('\n');
     }
 
     pub fn add(&mut self, txt: String, indent: usize) {
-        self.text.push(format!("{}{}", " ".repeat(indent), txt));
+        self.add_indent(indent);
+        self.text.push_str(&txt);
+    }
+
+    fn add_indent(&mut self, indent: usize) {
+        for _ in 0..indent {
+            self.text.push(' ');
+        }
     }
 
     pub fn add_header(&mut self, txt: &str) {
-        self.add_line(format!("----------{txt}----------\n"), 0);
+        self.text.push_str("----------");
+        self.text.push_str(txt);
+        self.text.push_str("----------\n\n");
     }
 
     pub fn add_newline(&mut self) {
-        self.text.push("\n".to_string());
+        self.text.push('\n');
     }
 
-    pub fn get_text(&self) -> String {
-        self.text.concat()
+    pub fn get_text(self) -> String {
+        self.text
     }
 }
 
