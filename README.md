@@ -69,6 +69,28 @@ Other things that work the same as the original:
 - `pefile.PEFormatError` and the original error messages
 - Lenient parsing of malformed files, same as the original
 
+## Benchmarks
+
+Speed is the reason this exists. Median of 15 interleaved rounds per operation, upstream pefile 2024.8.26 against pefile-rs 0.1.0-beta.1 release build, Python 3.12, Linux x86_64 shared VM. Absolute times move around on a shared machine, so read the speedup column, not the milliseconds. Across repeated runs the speedup ranged from about 2.5x to 6.8x depending on operation and load.
+
+| File | Operation | Upstream | pefile-rs | Speedup |
+|---|---|---:|---:|---:|
+| notepad.exe (196 KiB) | full parse | 103 ms | 24 ms | 4.4x |
+| notepad.exe (196 KiB) | parse + imphash | 193 ms | 76 ms | 2.6x |
+| notepad.exe (196 KiB) | parse + dump_info | 170 ms | 44 ms | 3.9x |
+| calculator.exe (1.7 MiB) | full parse | 295 ms | 60 ms | 4.9x |
+| calculator.exe (1.7 MiB) | parse + imphash | 786 ms | 115 ms | 6.8x |
+| calculator.exe (1.7 MiB) | parse + dump_info | 1497 ms | 290 ms | 5.2x |
+
+Reproduce with your own PE files (the samples above are not shipped):
+
+```sh
+uv pip install pefile
+python benches/bench.py path/to/one.exe path/to/two.exe
+```
+
+Build pefile-rs in release mode first (`maturin develop --release`). A debug build is slower than upstream, that comparison means nothing.
+
 ## Compatibility
 
 Verified locally against the original pefile test suite: 595 tests pass, 0 fail. A differential harness comparing parsed output against the original pefile on real PE samples runs 1,354 checks with 0 failures. Those suites are not shipped in this repo; the shipped smoke tests in `tests/` cover import, header and section parsing, imphash, `dump_info()`, and `PEFormatError` on invalid data, and CI builds a wheel and runs them on Linux, Windows, and macOS.
