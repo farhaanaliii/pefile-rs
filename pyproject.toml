@@ -10,6 +10,17 @@ readme = "README.md"
 license = { text = "GPL-3.0" }
 requires-python = ">=3.9"
 authors = [{ name = "Farhan Ali", email = "i.farhanali.dev@gmail.com" }]
+keywords = ["pefile", "portable-executable", "pe-parser", "rust", "pyo3"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+]
+
+[project.urls]
+Homepage = "https://github.com/farhaanaliii/pefile-rs"
+Repository = "https://github.com/farhaanaliii/pefile-rs"
 
 [tool.maturin]
 module-name = "pefile_rs"

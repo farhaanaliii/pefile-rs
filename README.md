@@ -1,6 +1,18 @@
+<div align="center">
+
 # pefile-rs
 
-A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile), built to be a 100 percent public-API compatible drop-in replacement. Same classes, attributes, methods, and error types, implemented in Rust and exposed to Python through PyO3.
+Rust (PyO3) reimplementation of Python pefile, drop-in compatible.
+
+[![CI](https://github.com/farhaanaliii/pefile-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/farhaanaliii/pefile-rs/actions/workflows/ci.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](pyproject.toml)
+
+</div>
+
+A Rust (PyO3) reimplementation of Python's [pefile](https://github.com/erocarrera/pefile), built to be a public-API compatible drop-in replacement. Same classes, attributes, methods, and error types, implemented in Rust and exposed to Python through PyO3.
+
+Status: beta. First public version is `0.1.0-beta.1`, not stable yet.
 
 ## What it is
 
@@ -8,12 +20,13 @@ pefile parses Portable Executable (PE) files: DOS and COFF headers, the optional
 
 ## Install
 
-Not on PyPI yet. Build from source. Requires Python 3.9 or newer, Rust (stable), and [maturin](https://github.com/PyO3/maturin).
+Not on PyPI yet. Prebuilt wheels arrive with the first GitHub release; until then, build from source. Requires Python 3.9 or newer, Rust (stable), and [maturin](https://github.com/PyO3/maturin).
 
 ```sh
-git clone https://git.ftoolz.org/muse-agent/pefile-rs
+git clone https://github.com/farhaanaliii/pefile-rs
 cd pefile-rs
 uv venv
+source .venv/bin/activate
 uv pip install maturin
 maturin develop
 ```
@@ -21,8 +34,8 @@ maturin develop
 That builds the extension in place and installs it into the virtualenv. For a wheel:
 
 ```sh
-maturin build
-pip install target/wheels/pefile_rs-*.whl
+maturin build --release
+uv pip install target/wheels/pefile_rs-*.whl
 ```
 
 ## Usage
@@ -58,7 +71,7 @@ Other things that work the same as the original:
 
 ## Compatibility
 
-Verified against the original pefile test suite: 595 tests pass, 0 fail. A differential harness comparing parsed output against the original pefile on real PE samples runs 1,354 checks with 0 failures.
+Verified locally against the original pefile test suite: 595 tests pass, 0 fail. A differential harness comparing parsed output against the original pefile on real PE samples runs 1,354 checks with 0 failures. Those suites are not shipped in this repo; the shipped smoke tests in `tests/` cover import, header and section parsing, imphash, `dump_info()`, and `PEFormatError` on invalid data, and CI builds a wheel and runs them on Linux, Windows, and macOS.
 
 Known differences from the original:
 
@@ -66,6 +79,18 @@ Known differences from the original:
 - `WinCertificate` parsing and `get_certificates()` are new API. The original pefile does not parse the SECURITY directory at all.
 
 Anything else that differs from the original is a bug. Report it.
+
+## Development
+
+```sh
+uv venv
+source .venv/bin/activate
+uv pip install maturin pytest
+maturin develop
+python -m pytest tests/ -q
+```
+
+Version bumps go through `scripts/bump-version.sh <version>`, which updates `Cargo.toml`, `pyproject.toml`, and `src/lib.rs` in one run.
 
 ## Credits
 
