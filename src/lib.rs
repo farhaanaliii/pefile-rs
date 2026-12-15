@@ -22,7 +22,7 @@ use structure::{SectionStructure, Structure, StructureWithBitfields};
 
 #[pymodule]
 fn pefile_rs(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("__version__", "2024.8.26")?;
+    module.add("__version__", "0.1.0-beta.1")?;
     module.add("__author__", "Ero Carrera")?;
     module.add("__contact__", "ero.carrera@gmail.com")?;
     module.add("fast_load", false)?;

@@ -1,6 +1,6 @@
 [package]
 name = "pefile-rs"
-version = "2024.8.26"
+version = "0.1.0-beta.1"
 edition = "2021"
 description = "Rust (PyO3) reimplementation of Python pefile, 100 percent public-API compatible drop-in replacement"
 license = "GPL-3.0"
